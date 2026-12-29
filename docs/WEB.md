@@ -44,6 +44,8 @@ host.close();
 
 ## Browser setup
 
+The browser creates a Blob worker from the verified script bytes and needs `worker-src blob:` in a restricted Content Security Policy. The Node wrapper passes the verified bytes directly to a worker thread. Recognition has a one-hour session limit and a 120-second uncommitted window. On `SessionLimit`, finish and reopen before submitting the unaccepted block.
+
 Copy the artifact into the ignored browser build directory. Use these commands in PowerShell.
 
 ```powershell

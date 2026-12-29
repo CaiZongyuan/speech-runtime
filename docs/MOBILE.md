@@ -45,10 +45,10 @@ $ndkBin = Join-Path $env:LOCALAPPDATA 'Android/Sdk/ndk/27.1.12297006/toolchains/
 | Target | Locally verified on Windows x64 | Still to verify |
 | --- | --- | --- |
 | Windows x64 | MSVC C11 PCM caller (33 checks), scheduler caller matching all 16 fixture records, desktop JVM synthetic JNI lifecycle | Physical audio interruption and route changes |
-| Android ARM64 | Release archive with 25 C symbols, API 26 cross-link of both C programs and JNI library, seven JNI exports, 16 KiB ELF load alignment | APK integration, ART execution and phone audio |
-| iOS ARM64 and ARM64 simulator | Release archives with 25 C symbols each, freestanding Clang module import for both targets | Apple SDK linking, XCFramework creation, Swift compilation, XCTest, simulator and device execution |
+| Android ARM64 | NDK r27b link, seven JNI exports, 16 KiB alignment. PCM, scheduler, ART/JNI and native ASR on OnePlus PHK110 | APK integration, microphone and speaker routes, real calls and thermal soak |
+| iOS ARM64 and ARM64 simulator | Release archives, C module import, Apple SDK C link and XCFramework creation in CI | Swift runtime and audio validation on Apple hardware |
 
-The [CI workflow](../.github/workflows/ci.yml) includes Android and Apple SDK C link jobs. The [Windows C instructions](../crates/speech-ffi/README.md#windows-c-smoke-test) run the synthetic consumers. The 25 C symbols comprise nine PCM, thirteen scheduler and three ticket functions.
+The [CI workflow](../.github/workflows/ci.yml) includes Android and Apple SDK C link jobs. The [Windows C instructions](../crates/speech-ffi/README.md#windows-c-smoke-test) run the synthetic consumers. The 25 C symbols comprise nine PCM, thirteen scheduler and three ticket functions. Enabling `tinyasr` adds [seven recognizer functions](ASR-FFI.md). See the [device evidence](VALIDATION.md#android) for test inputs and scope.
 
 ### Android Java and JNI
 

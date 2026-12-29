@@ -2,7 +2,7 @@
 
 [English](CORE.md) · [工程计划](PLAN.zh-CN.md) · [术语表](../GLOSSARY.md)
 
-**v0.1 设计已确认，M0 开发中。** 下列契约覆盖 M0～M2。目前的同步接口包括 `HostAudioStream`、`Transcript`、`Scheduler`、`Ticket` 和 `models::ModelRegistry`。会话推理与异步事件流待接入。[构建与验证](../README.zh-CN.md#运行-m0-检查) · [工程计划](PLAN.zh-CN.md#5-实际实施顺序)
+**v0.1 开发契约。** `speech-runtime` 提供 `HostAudioStream`、`Transcript`、`Scheduler`、`Ticket`、`models::ModelRegistry`、`asr`、`dictation`、`tts`、`duplex`、`responder` 和 `reply`。当前 Rust 调用方使用有序事件批次和回调，以下异步事件接口为设计目标。[构建与验证](../README.zh-CN.md#运行-m0-检查) · [验证证据](VALIDATION.md)
 
 ## 两种音频接入方式
 

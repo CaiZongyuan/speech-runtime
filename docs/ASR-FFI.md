@@ -94,6 +94,4 @@ alignment and ARM64 iOS device and simulator archives with all seven ASR symbols
 Clang accepted the freestanding C header for both Apple targets. To expose ASR
 in an optional [XCFramework build](MOBILE.md#ios-swift-package), copy `speech_asr.h`
 into its generated Headers directory and add `header "speech_asr.h"` inside
-that copy of `module CSpeechRuntime`. Apple SDK linking, mobile engine execution,
-microphone capture, interruption recovery and device performance require
-separate host tests.
+that copy of `module CSpeechRuntime`. The [Android ARM64 device check](VALIDATION.md#android) used this C consumer on synthetic PCM. Microphone capture, interruption recovery and sustained performance require separate host tests.

@@ -50,6 +50,12 @@ cmake --build build --config Release
 
 Open the model on its synthesis worker. The adapter owns one voice and its model, serializes calls by exclusive borrow and closes the voice before the model. Query `supports_language` for the synthesis language independently of the voice language. `normalise` copies the frontend string for an opt-in local trace. Ordinary errors carry a status and operation or a static reason. Keep transcripts and local asset paths out of logs.
 
+For the Q8 Mini 1 release and stock `mei` voice, add `--verify-stock` to `tts`, `cascade` or `talk`. It checks the backbone, decoder, voice, adjacent `voices.json`, reference language and transcript, and eight frontend files. [Asset lock](../models/neutts-mini-1.toml) · [Voice sources](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/neutts/voices/VOICES.md)
+
+```sh
+cargo run --locked -p speech-cli --features neutts -- tts --text "请说 hello 然后继续。" --lang zh --verify-stock --output target/reading.wav
+```
+
 After setting the table variables privately, run in PowerShell from the workspace root.
 
 ```powershell

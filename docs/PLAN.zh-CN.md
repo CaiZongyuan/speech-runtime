@@ -2,7 +2,7 @@
 
 [English](PLAN.md) · [主 Roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1) · [术语表](../GLOSSARY.md) · [开发顺序](#5-实际实施顺序)
 
-**2026-12-29 · M0 开发中。** [合成取消用例](../benchmarks/README.md) 已通过公开 SDK 和 CLI 验证，语音性能目标待引擎和真机实测。英文版为工程决策主版本，中文版本同步维护。
+**2026-12-29 · 开发版。** SDK 和 CLI 已跑通本地识别、合成及离线级联。实时宿主和评估器已有实现，B0 冻结仍需现场声学和独立留出集证据。英文版为工程决策主版本。[验证记录](VALIDATION.md)
 
 ## 1. 项目定位、范围与设计原则
 
@@ -60,13 +60,13 @@ speech-runtime/
     speech-audio/    # 可选桌面 CPAL、环形缓冲和 WAV 转换
     speech-models/   # 注册表、会话与调用生命周期、可选模型清单
     speech-ffi/      # 移动端宿主 PCM 的实验性 C 接口
-    speech-asr/      # Session、热词、修订、文本优化
+    speech-asr/      # 流式 TinyASR 和外部解码器
+    speech-dictation/ # 手改保护、审阅、词典和整理
+    speech-bench/    # 独立评分与基线检查
+    speech-wasm/     # 浏览器及 Node 入口
     speech-tts/      # 文本前端、分段、流式合成、播放状态
-    speech-duplex/   # 话轮、打断、异步取消、Responder
-    speech-runtime/  # SDK 门面与宿主调度
-  engines/
-    tinyasr/         # 可选原生 Rust 适配
-    neutts/          # 可选 C ABI / C++ 推理
+    speech-runtime/  # SDK 门面、双工控制、流式回复与调度
+  engines/           # 规划中的对照适配器
     sherpa/          # 替代 / 比较引擎
     euphon/          # 神经话轮模型对比
     duplexturn/      # 神经话轮模型对比
@@ -78,7 +78,7 @@ speech-runtime/
   docs/
 ```
 
-以上结构含规划中的 ASR、TTS、双工与平台集成。当前实现入口见[工作区](../Cargo.toml)和[运行说明](../README.zh-CN.md#运行-m0-检查)。只有平台依赖、模型依赖、所有权或测试边界足够独立时再拆分 crate。
+实际入口见[工作区](../Cargo.toml)和[运行说明](../README.zh-CN.md#运行-m0-检查)。TinyASR 和 NeuTTS 适配器位于对应语音 crate 内。engines 目录表示规划中的候选适配器。
 
 ### 2.2 责任与状态
 
@@ -153,8 +153,8 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 - [ ] 在托管运行器验证 [CI 矩阵](../.github/workflows/ci.yml)，另测移动应用链接、真实中断恢复和路由切换。
 - [x] 合成测试覆盖采集转 16 kHz、24 kHz 输入重采样、有界 SPSC 队列、采集溢出、播放欠载、时钟重置及设备错误。[音频测试](../crates/speech-audio/src/callback.rs)
 - [ ] 真机验证设备选择、热插拔和不连续恢复。验证 ASR、TTS 和 DSP 并发时的回调预算，音频回调中禁止推理、内存分配、锁和网络 I/O。
-- [ ] WebRTC APM 可选原生适配，10ms 帧，真实 render 参考及延迟对齐；先 WAV loopback 再 Live。根据宿主是否已提供 AEC 防止重复处理。
-- [ ] 填入真实模型清单，锁定来源版本、SHA-256、大小、语言、采样率、量化、引擎版本、许可和辅助数据。补充由用户主动触发的下载与第三方声明，权重和凭据保留在 Git 之外。
+- [x] 通过 Sonora 0.3.0 提供可选 WebRTC AEC3，成对处理 10 ms 采集与实际送播信号，支持时钟映射、断流处理和合成回声环回。[音频实现](AUDIO.md)
+- [x] TinyASR 公开资产锁定及显式下载。Mini 1 Q8 预置音色配置支持独立授权后的校验。[识别](ASR.md) · [合成](TTS.md)
 - [ ] 在授权的真实设备上运行 `speech record` 和 `speech play`，记录回调统计及故障后的显式重开流程。
 - [ ] 运行 `cargo fmt --check`、Clippy 和测试。CI 编译 Windows、macOS、Linux 与 wasm32 目标上的可移植核心。由外部 Rust 调用方通过公开 API 驱动模拟音频和引擎，CLI 运行同一用例。在未安装界面工具链或受限权重的环境中核对事件顺序与取消行为。
 
@@ -166,13 +166,13 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 
 **核心要求：复用 TinyASR 的真实能力，不重复实现其二次解码。** 上游 Session::push 接收 16kHz PCM，内部 40ms 帧，320ms 流式 greedy 与有左上下文的 full-context 重解码。单语言 Session 不能宣称任意中英混合识别。
 
-- [ ] 固定 TinyASR 代码/权重版本；实现 Rust 模型/Session 句柄和可选 C ABI。明确 beam、线程、语言、VAD、模型资产及错误。
-- [ ] SDK 和 JSONL 命令行入口（`speech asr --file <wav>` 或 `speech asr --mic --language zh-Hans`）提供有序的临时、稳定、替换和语句结束事件，保留词间连接标记、时间戳与原始结果。默认识别语言为 `zh-Hans`，可选 `zh-Hant` 和 `en`。切换语言时新开会话，自动语言路由另行实验。[语言选择](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs#L89-L111) · [模型语言代码](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/index.html#L278-L294)
-- [ ] 事件合并：`Commit` 是新增稳定词，`Partial(open, tail)` 是替换临时范围，`Replace` 是 tinypar 结束时可能全量替换前文。应用内暂存可修订；已插入其他应用中的文本不能静默被全量替换。实现 monotonic revision、去重、乱序丢弃、暂停、结束和取消。
+- [x] 锁定 TinyASR ABI 10 与模型资产，提供模型所有权、beam、线程和语言控制。已验证运行时加载与可选静态链接的 C 接口。[适配器](ASR.md) · [C 调用方](ASR-FFI.md)
+- [x] SDK 和 JSONL 命令行入口（`speech asr --file <wav>` 或 `speech asr --mic --language zh-Hans`）提供有序的临时、稳定、替换和语句结束事件，保留词间连接标记、时间戳与原始结果。默认识别语言为 `zh-Hans`，可选 `zh-Hant` 和 `en`。切换语言时新开会话，自动语言路由另行实验。[语言选择](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs#L89-L111) · [模型语言代码](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/index.html#L278-L294)
+- [x] 事件合并：`Commit` 是新增稳定词，`Partial(open, tail)` 是替换临时范围，`Replace` 是 tinypar 结束时可能全量替换前文。应用内暂存可修订；已插入其他应用中的文本不能静默被全量替换。实现 monotonic revision、去重、乱序丢弃、暂停、结束和取消。
 - [ ] 显式热词和授权上下文共用一个 ContextGraph，连续调用两个设置接口会覆盖前者。按来源、优先级、有效期和分数合并候选，限量后一次设置。上游使用 Aho-Corasick BPE token 路径，默认分数 1.3，拒绝单 token 热词。测试两种来源并用、开关、beam=1 与 beam>1、常见词和罕见词，记录缺席热词误插入率。[上下文设置](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/session.rs#L146-L163)
-- [ ] 默认 **Clean**，本地规则和词典负责保守去口头语、标点、格式及术语修正。**Verbatim** 保留口述原貌。**Compose** 由用户主动请求，选择本地或明确启用的远程 LLM，预览差异后再接受。拒绝或失败时保留原草稿。
-- [ ] 提供可选的听写层，处理草稿编辑、冲突建议、接受、撤销和重做。通过公开的会话接口验证暂停、恢复、结束和取消。原始识别接口可独立使用。
-- [ ] 宿主传入共用词典，条目包含标准写法、别名、ASR 热词、TTS 读音提示、分类及全局或项目作用域。识别、Clean 和语音合成分别读取需要的字段。例如“PyTorch”可以有“pytorch”别名和“pie torch”读音提示。测试项目词条隔离及读音提示对标准写法的保护。
+- [x] 默认 **Clean**，本地规则和词典负责保守去口头语、标点、格式及术语修正。**Verbatim** 保留口述原貌。**Compose** 由用户主动请求，由宿主注入改写服务，预览差异后再接受。拒绝或失败时保留原草稿。
+- [x] 提供可选的听写层，处理草稿编辑、冲突建议、接受、撤销和重做。通过公开的会话接口验证暂停、恢复、结束和取消。原始识别接口可独立使用。
+- [x] 宿主传入共用词典，条目包含标准写法、别名、ASR 热词、TTS 读音提示、分类及全局或项目作用域。识别、Clean 和语音合成分别读取需要的字段。例如“PyTorch”可以有“pytorch”别名和“pie torch”读音提示。测试项目词条隔离及读音提示对标准写法的保护。
 - [ ] 中英混合识别验证。对比 TinyASR 的 zh/en Session 与 sherpa-onnx 双语 Zipformer/Paraformer，分别报告单语言和句内语言切换的结果。LID 只能辅助选择会话语言。[sherpa-onnx Rust 示例](https://github.com/k2-fsa/sherpa-onnx/blob/5050bf596f16ee971c104a585daa14a56cf32646/rust-api-examples/README.md)
 
 验收时通过无界面的调用方测试含英文术语的中文技术听写。中途把“React”手动改成“React 19”，随后模拟同时改写该处和后续未编辑分句的整段替换。保留手改、更新后续分句、对冲突返回建议，验证撤销和重做。提交后再到达的整段替换不得改变已提交版本。测量 CER/WER、术语精确率和召回率、误插入、首字与最终结果延迟、修订次数、整理延迟、内存和 RTF，保留原始输出作对照。
@@ -183,12 +183,12 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 
 追踪 [#6](https://github.com/CaiZongyuan/speech-runtime/issues/6)。
 
-- [ ] NeuTTS Mini 1 C API 可选原生适配层：RAII、model/voice/audio 资源回收、Error、跨 FFI 回调生命周期、安全数据拷贝、Telemetry 默认关闭。一个 Model 同时只能执行一个合成；实际架构不共享可变 Session。
+- [x] 可选 Mini 1 C ABI 适配器，RAII 管理句柄，同一工作线程串行调用，关闭遥测并限定回调生命周期。已测试的库报告 ABI 2.0.1，源码构建溯源待验证。[合成说明](TTS.md)
 - [ ] 流式 `neutts_synthesize_stream` / `neutts_synthesize_stream_words`；24kHz float PCM；回调返回 0 取消；词级时间戳与 PCM 均绑定代次/片段，播放游标独立。命令行支持文件与实际播放。不无限积累 waveform；有界队列、限流、背压。
-- [ ] 取消时立即使代次失效，拒绝迟到音频块并请求引擎协作停止。最终输出队列的管理方确认送播拦截后发出一次 `Cancelled`。通过 `wait_released()` 单独等待引擎资源释放。按送播回执更新交付历史，并报告硬件延迟估计。[ADR 0005](adr/0005-cancellation-and-engine-release.md)
-- [ ] 上游每次调用接收完整文本且最长约 30s，所以自研 text segmenter：识别句界/短语、缩写、小数、代码、长度与等待时间；LLM Token stream 先入缓冲再产生文本片段。输出流式不等于无界输入流式。
+- [x] 取消时立即使代次失效，拒绝迟到音频块并请求引擎协作停止。最终输出队列的管理方确认送播拦截后发出一次 `Cancelled`。通过 `wait_released()` 单独等待引擎资源释放。按送播回执更新交付历史，并报告硬件延迟估计。[ADR 0005](adr/0005-cancellation-and-engine-release.md)
+- [x] 上游每次调用接收完整文本且最长约 30s，所以自研 text segmenter：识别句界/短语、缩写、小数、代码、长度与等待时间；LLM Token stream 先入缓冲再产生文本片段。输出流式不等于无界输入流式。
 - [ ] Cancel：回调停止合成，丢弃该代次未播放 PCM，拒绝所有迟到 chunk，旧 LLM Token 也不能继续发声。根据 actual render cursor 估计播放到的词，记录设备缓冲及不确定性。
-- [ ] 建立中英混读语料：普通英文词、缩写 API/GPU、PyTorch/AlphaFold 等大小写混合、版本号、5 mg/mL 数值单位、代码名与人名；不同类型分别指定应按单词读还是拼读。
+- [x] 建立中英混读语料：普通英文词、缩写 API/GPU、PyTorch/AlphaFold 等大小写混合、版本号、5 mg/mL 数值单位、代码名与人名；不同类型分别指定应按单词读还是拼读。
 - [ ] T0 原始 NeuTTS；T1 保留拉丁字母 run；T2 发音词典与缩写判别；T3 混合 G2P（仅模型符号兼容时）；T4 分段多语言合成及跨段音色、韵律检查。保持最小改动和源码可追溯；如确实验证则考虑提交上游。若修复前端不能自然中英混读，记录负结果而非宣称修复。
 - [ ] 可选多语言 sherpa-onnx TTS 对比；NeuTTS 浏览器原生部署单独做 Spike，不阻塞原生 baseline。
 
@@ -199,7 +199,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 追踪 [#4](https://github.com/CaiZongyuan/speech-runtime/issues/4)。依赖可运行的 ASR、TTS 与音频核心。
 
 - [ ] ASR 持续捕获，不因 Agent 说话而停止采集。实际播放 reference 做 AEC，检测扬声器 echo-only、headset、speaker、double-talk、噪声、设备切换。必要时使用宿主 AEC 并记录能力，不重复处理。
-- [ ] 快速打断通道独立于 320 ms ASR 分块。AEC 后的 VAD 或能量检测触发临时暂停，随后结合语音持续时间和文本区分真实打断、短附和与咳嗽。限制暂停时长，误判时从送播游标恢复。
+- [x] 快速打断通道独立于 320 ms ASR 分块。AEC 后的 VAD 或能量检测触发临时暂停，随后结合语音持续时间和文本区分真实打断、短附和与咳嗽。限制暂停时长，误判时从送播游标恢复。
 - [ ] B0 最小实现：TinyASR EOU + 静音 fallback；固定 VAD 与状态机。动作 WAIT、PREFILL（B0 默认不启用）、COMMIT/RESPOND、PAUSE、RESUME、CANCEL/BARGE_IN、BACKCHANNEL，记录决策原因/版本/阈值。ASR 句子冻结不等于用户话轮已结束。
 - [ ] Capture/Turn/Response/Output 独立状态；turn & generation ID；取消 responder、TTS、播放队列，丢弃迟到 token/PCM，Fast path 和 Confirmation path 独立。对话历史尽可能基于实际已经播放的内容。
 - [ ] 可取消 Responder：确定性 Mock fixture、可选 HTTP 流式文本模型；可适配 Pi 等运行时而不绑定其实现。预生成文本不触发副作用工具；意图确认后才允许上层请求真实动作。
@@ -225,7 +225,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 - [ ] 记录请求调度策略、会话和代次 ID、接收结果、队列深度、代次失效、送播拦截确认、引擎释放和模型卸载结果。回放覆盖送播拦截确认与引擎释放的两种先后顺序。快速暂停的 ≤150 ms 目标仍计到首个静音送播块。
 - [ ] Run Manifest：commit、Cargo.lock、引擎/模型/数据及 split revision/checksum、CPU/OS、SIMD/backend、线程、配置、seed、冷/热、离线或实时时序。每次保存 metrics.json、case JSONL、trace、summary 和可选授权音频。
 - [ ] 虚拟单调时钟、录制的事件与双声道 PCM 重放分开；严格按当时可见信息进行决策，禁止未来数据泄漏；模拟 jitter、backpressure、echo、打断和失败。保存期望动作作为 golden trace 测试。
-- [ ] 命令（拟定）：`speech bench asr|tts|duplex --manifest ...`、`speech replay --trace ... --policy ...`、`speech compare --baseline ... --candidate ...`；退出码/输出可机读。CI 跑小 fixture，完整模型在声明硬件和可用权重的 runner 上实测。
+- [x] [命令与样例](EVALUATION.md)：`speech bench asr|tts|duplex --manifest ...`、`speech replay --trace ... --policy ...`、`speech compare --baseline ... --candidate ...`；退出码/输出可机读。CI 跑小 fixture，完整模型在声明硬件和可用权重的 runner 上实测。
 - [ ] 冻结开发集、留出集、指标和 B0。评估器不可由候选修改；报告每样本、每语言、类别、数量、分位数、错误样本和硬件。真实人类会对新策略做出反馈，离线 replay 无法完整模拟，因此补充授权真人 A/B。
 
 验收：清洁环境可使用固定 manifests/fixtures 复现同一 B0，并公平比较不同代码提交；回归检测旧 PCM、非法文本替换、未来信息泄漏、指标变更与测试集污染。
@@ -331,10 +331,10 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 
 ### Windows 可行性验证
 
-首台 B0 基准机采用 Windows 11 x64、Core i7-12700H、32 GiB 内存、CPU 推理和 WASAPI。GPU 加速后续单独评估。以下验证均待进行，与 M0 并行以提前发现构建问题。
+基准机采用 Windows 11 x64、Core i7-12700H、32 GiB 内存、CPU 推理和 WASAPI。GPU 加速后续单独评估。[当前实测](VALIDATION.md)
 
 - **采播** — 分别测量采集和送播。WASAPI 通过缓冲估算播放时间，Trace 应标注估算值并直接记录播放队列欠载次数。[CPAL 时序](https://github.com/RustAudio/cpal/blob/371bcadeaae13d0f8f05a78da10f324c745fa83c/src/host/wasapi/stream.rs#L1092)
-- **回声消除** — 先验证 bindgen 和原生库链接，再在 DSP 工作线程用合成信号做 10 ms 采播环回。单独核查 bundled 构建在 MSVC 下的 Meson 与静态库格式要求。[APM 构建脚本](https://github.com/tonarino/webrtc-audio-processing/blob/07b220c62ab57f3a2bd16f03dc6efae599d251aa/webrtc-audio-processing-sys/build.rs)
+- **回声消除** — 桌面端使用 Rust 移植版 Sonora 0.3.0。10 ms 合成环回测试通过，真实扬声器泄漏、设备变化和双讲仍需现场测量。[DSP 配置](AUDIO.md#echo-cancellation-on-a-dsp-worker)
 - **语音合成** — 缺少 Clang 时上游顶层构建可能跳过 Mini 1。先直接对 `runtime/` 使用 `-T ClangCL -DNEUTTS_SHARED=ON -DNEUTTS_TELEMETRY_DEFAULT=-1`，加载 DLL 调用 `neutts_version()` 后再验证权重。[顶层检查](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/CMakeLists.txt#L38) · [编译要求](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/runtime/CMakeLists.txt#L73)
 
 ### 开发和演示宿主

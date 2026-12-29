@@ -62,13 +62,16 @@ The canonical input is mono signed 16-bit little-endian PCM at 16,000 Hz. Comput
 
 ## Local development evidence, 2026-12-29
 
-The sample above contains 40 English read-speech clips from 40 readers, totaling 351.980 s. Both runs scored every clip with `speech.metrics.v1`. The resulting dataset SHA-256 was `e59572f324cd77e1f712cb43acd4d2b07648f9c8dfdfbdceaf1f2e50208bb09c`. Each separate re-score reproduced all five report files byte for byte. Training overlap with TinyASR is unknown. This development sample provides no held-out estimate.
+The sample above contains 40 English read-speech clips from 40 readers, totaling 351.980 s. All three runs scored every clip with `speech.metrics.v1`. The resulting dataset SHA-256 was `e59572f324cd77e1f712cb43acd4d2b07648f9c8dfdfbdceaf1f2e50208bb09c`. Each separate re-score reproduced all five report files byte for byte. Training overlap with TinyASR is unknown. This development sample provides no held-out estimate.
 
 Windows 11 x64 build 26300, Intel Core i7-12700H, one thread, `TINYASR_X86=avx2`, debug CLI, release dynamic TinyASR at `8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0`, [locked English assets](../models/tinyasr.toml), rustc 1.98.0, huacnlee/cargo 0.103.0-6, Python 3.13.14 and FFmpeg 9.1. The supplied executable's checkout had local edits at `cccfe59`. The second run used a fresh build of the unmodified Rust workspace at `f17ac90`. Build inputs differed, so these are separate execution checks.
 
-| Debug CLI | CER | WER | Session work | RTF | Snapshots p50 / p95 |
+| CLI build | CER | WER | Session work | RTF | Snapshots p50 / p95 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Supplied executable | 304/4,140 (7.34%) | 185/928 (19.94%) | 139.881 s | 0.3974 | 22 / 45 |
 | Fresh build | 304/4,140 (7.34%) | 185/928 (19.94%) | 160.577 s | 0.4562 | 23 / 46 |
+| Official Cargo, release | 304/4,140 (7.34%) | 185/928 (19.94%) | 145.458 s | 0.4133 | 23 / 44 |
 
-Both RTFs exceeded the [proposed 0.2 target](PLAN.md#4-performance-targets-and-definitions). The first nonempty partial appeared at a median of 1,040 ms of input audio and p95 of 1,280 ms in both runs. The fresh build's observation SHA-256 was `03da3a68eb5b22da02ee98d44f3efc5e01b5c13bf48f708c77a09020f69de214`. Its `metrics.json` SHA-256 was `1f80eb593f8ccbea6840c019d384bff7e40690687280297d600a2339da98af91`. The supplied executable's SHA-256 was `2790bf2d59e099ba1b73b408726cdb695ab0b8474d9eb19fbc68dac970431140`.
+The third run used a separate clean checkout at `ad0c2ec4e119a5dee8ef80b8c444321e96a29dea`, official Rust and Cargo 1.98.0, `--release --features tinyasr` and `--profile release`. Re-scoring reproduced all five artifacts byte for byte. The observations SHA-256 was `2f5b393b6304752dcb60cf07baea4dbe7477dfc714d9a957fcb9f228d6af3929` and the metrics SHA-256 was `1df2b1491f8e102f567d3110d87fdda5832874f9de70499ad38e3307af05e776`. This run also exceeded the 0.2 target.
+
+Both debug RTFs exceeded the [proposed 0.2 target](PLAN.md#4-performance-targets-and-definitions). The first nonempty partial appeared at a median of 1,040 ms of input audio and p95 of 1,280 ms in both runs. The fresh build's observation SHA-256 was `03da3a68eb5b22da02ee98d44f3efc5e01b5c13bf48f708c77a09020f69de214`. Its `metrics.json` SHA-256 was `1f80eb593f8ccbea6840c019d384bff7e40690687280297d600a2339da98af91`. The supplied executable's SHA-256 was `2790bf2d59e099ba1b73b408726cdb695ab0b8474d9eb19fbc68dac970431140`.
