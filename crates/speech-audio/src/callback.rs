@@ -6,6 +6,7 @@ use cpal::{InputStreamTimestamp, OutputStreamTimestamp, Sample, StreamInstant};
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::Serialize;
 
+use crate::playback::{CANCELLED, PAUSED};
 use crate::reference::Tap;
 use crate::{AudioError, PlaybackCancellation};
 
@@ -33,6 +34,9 @@ pub struct StreamStats {
     pub underruns: u64,
     pub underrun_frames: u64,
     pub first_underrun_frame: Option<u64>,
+    /// Intentional silence for a provisional pause, in device frames.
+    pub paused_frames: u64,
+    pub first_pause: Option<Timestamp>,
     /// The output owner invalidated this stream before completion.
     pub cancelled: bool,
     /// Device frames queued at the time the callback retired the stream.
@@ -65,6 +69,7 @@ pub(crate) struct Monitor {
     result: Consumer<Result<StreamStats, AudioError>>,
     errors: Consumer<cpal::Error>,
     completed: Option<StreamStats>,
+    pub(crate) playback: Option<PlaybackCancellation>,
 }
 
 pub(crate) fn stream_state(
@@ -94,6 +99,7 @@ pub(crate) fn stream_state(
         result: results,
         errors: failures,
         completed: None,
+        playback: None,
     };
     (
         callback,
@@ -149,7 +155,10 @@ impl Callback {
         }
         let frames = (data.len() / self.channels) as u64;
         let start = Instant::now();
-        if control.is_cancelled() {
+        // A single snapshot prevents a concurrent cancel/resume from turning
+        // a paused buffer into a content submission.
+        let request = control.request();
+        if request == CANCELLED {
             data.fill(T::EQUILIBRIUM);
             if let Some(tap) = tap {
                 tap.submit(data, start, timestamp, false);
@@ -175,7 +184,27 @@ impl Callback {
         }
         self.output_frames += frames;
         self.remaining = control.total_frames() - self.stats.audio_frames;
-        self.render(queue, data, timestamp);
+        if request == PAUSED && self.remaining > 0 {
+            data.fill(T::EQUILIBRIUM);
+            if frames > 0 {
+                let queued = queue.slots() / self.channels;
+                self.observe(
+                    start,
+                    timestamp.playback,
+                    timestamp.callback,
+                    frames,
+                    queued,
+                );
+                self.stats.paused_frames += frames;
+                self.stats.first_pause.get_or_insert(self.stats.last);
+                control.report_pause(self.stats.paused_frames);
+            }
+        } else {
+            // Once all content has been submitted, let normal drain complete
+            // even if a late pause request arrives before the final receipt.
+            self.render(queue, data, timestamp);
+            control.report_submission(self.stats.audio_frames);
+        }
         if let Some(tap) = tap {
             tap.submit(
                 data,
@@ -306,15 +335,36 @@ impl Monitor {
 
     pub(crate) fn wait_for<T>(
         &mut self,
+        attempt: impl FnMut(&Self) -> Option<T>,
+    ) -> Result<T, AudioError> {
+        self.wait_for_timeout(TIMEOUT, attempt)
+    }
+
+    pub(crate) fn wait_for_timeout<T>(
+        &mut self,
+        timeout: Duration,
         mut attempt: impl FnMut(&Self) -> Option<T>,
     ) -> Result<T, AudioError> {
-        let start = Instant::now();
+        let paused_frames = |monitor: &Self| {
+            monitor
+                .playback
+                .as_ref()
+                .map_or(0, PlaybackCancellation::paused_frames)
+        };
+        let mut last_pause = paused_frames(self);
+        let mut start = Instant::now();
         loop {
             self.poll()?;
             if let Some(value) = attempt(self) {
                 return Ok(value);
             }
-            if start.elapsed() >= TIMEOUT {
+            // Paused callbacks make device progress without freeing queue
+            // slots. A stalled device still times out while paused.
+            let pause = paused_frames(self);
+            if pause != last_pause {
+                last_pause = pause;
+                start = Instant::now();
+            } else if start.elapsed() >= timeout {
                 return Err(AudioError::Stalled);
             }
             thread::sleep(Duration::from_millis(1));

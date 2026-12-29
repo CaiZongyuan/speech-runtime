@@ -24,7 +24,9 @@ The tests use synthetic buffers and temporary WAV files. The following observati
 | Device disconnected during capture | The caller received the first device failure and the temporary recording was removed. |
 | 24-bit stereo WAV, 4,411 frames at 44.1 kHz | The visitor received ten 160-frame blocks and one final sample at 16 kHz. A failing visitor stopped at the first block. |
 | Generated 24 kHz PCM in irregular chunks | The first 240 source frames triggered startup at 8, 24, 44.1, 48 and 192 kHz. A 2,161-frame input matched continuous WAV conversion through the last sample. |
-| Cancellation under queue pressure | A full 360-frame test queue unblocked the producer on cancellation. The sink had submitted 120 frames. Its next callback sent unsigned silence, discarded the queue and acknowledged cutoff at frame 120. |
+| Pause and resume under pressure | At 24 kHz the sink submitted 72 frames, sent 360 frames of intentional silence and resumed at source index 72. All 480 content frames matched the input exactly, with zero underruns and zero clock discontinuities. |
+| Cancellation during a pause | With 360 frames queued, the sink had submitted 120 content frames and 120 paused frames. Cancellation released the blocked producer and retired the queue at device offset 240. A late resume kept the sink silent. |
+| Paused echo reference | Two 10 ms stereo callbacks produced silent 16 kHz references at offsets 0 and 160. On resume the first content reference began at offset 320. Paused callbacks kept the worker alive. A simulated device stall still timed out. |
 | Native output reference | A 16 kHz stereo callback submitted 80 data frames and 80 underrun frames. The tap matched the quantized samples and silence, including the next 160 frames muted on cancellation. |
 | Software echo cancellation | Four seconds of deterministic noise, 40 ms synthetic delay and 0.5 echo gain produced a final-second residual/input energy ratio of 0.00002192 on Windows x64. The test requires a ratio below 0.1 and verifies filter reset. [Loopback fixture](../crates/speech-audio/tests/streaming.rs) |
 
@@ -85,6 +87,15 @@ fn play_chunks<'a>(chunks: impl Iterator<Item = &'a [f32]>,
 - `push` consumes arbitrary borrowed 24 kHz mono float slices. Non-finite input rejects the entire slice. Finite samples clamp to the PCM range. The worker maintains a continuous sinc filter for rate changes, stages about 5 ms plus 64 source frames of lookahead and starts playback on the first converted block. The device queue holds 100 ms. A full queue stalls only the producer.
 - `finish` flushes a partial block and drains to the predicted playback end. `player.cancel()` requests cancellation and finishes in one call. After an independent cancellation, call `finish` even when `push` returns `Cancelled`. The callback checks the flag before each submission, silences the next buffer and guards all later submissions. Cancellation before startup settles locally. Device or timeout errors terminate the operation. Open a new player to retry.
 - `wav_frames` counts accepted 24 kHz source frames, including staging and any prefix accepted during an interrupted push. `stats.audio_frames` counts device-rate data frames submitted to CPAL. `stats.cancelled` records output-owner confirmation, `stats.discarded_frames` counts the queued device frames at cutoff and `stats.cutoff` timestamps the first muted callback when playback had started. Audio previously handed to hardware can persist. Engine release is tracked separately. [Cancellation protocol](CORE.md#cancellation-and-release)
+
+#### Provisional interruption
+
+Call `handle.pause()` on suspected speech. Each output callback that observes the pause submits format-correct silence, advances the device clock and sends that silence to the echo reference. The content queue and its read cursor stay in place. The producer can fill the remaining queue space and then waits. The controller must be able to call `handle.resume()` or `handle.cancel()` independently of the producer. Active pause callbacks reset the five-second progress timeout. A device that stops calling back still times out.
+
+For a false alarm, `resume()` continues from the first unsubmitted sample. For confirmed speech, `cancel()` retires the generation even during a pause. Repeated controls are idempotent and cancellation is terminal. A pause arriving after all content has been submitted allows final drain to complete.
+
+- `handle.is_paused()` reports the requested state. A pause followed by a resume between callbacks can produce zero silent frames. `handle.paused_frames()` and `stats.paused_frames` count actual intentional silence in device frames. `stats.first_pause` timestamps the first such callback. Pause silence is excluded from underruns.
+- `handle.submitted_device_frames()` counts content copied into CPAL buffers. `handle.submitted_source_frames()` gives the corresponding 24 kHz cursor. At other device rates this is an estimate computed as `floor(submitted_device_frames × 24000 / device_rate)`, capped at the final input length. Both cursors freeze during intentional silence, starvation and cutoff. Physical audibility depends on downstream buffering.
 
 ### Echo cancellation on a DSP worker
 
