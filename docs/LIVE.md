@@ -1,0 +1,44 @@
+# Live microphone conversation
+
+The desktop `speech talk` host drives the public `DuplexSession` with 10 ms post-echo observations. Windows x64 headless tests use synthetic inputs, fake playback and injected synthesis. Physical microphone capture, echo suppression, playback, interruption latency, network streaming and a 60-minute soak still require separate runs. [Issue #4](https://github.com/CaiZongyuan/speech-runtime/issues/4) · [Core lifecycle](CORE.md#request-lifecycle)
+
+## Verify without devices or models
+
+Run from the repository root with the [local Rust toolchain](PLAN.md#local-development). The CLI tests exercise argument parsing, ASR revisions and withdrawal, a saturated capture queue, streaming mock synthesis, worker failure, pause, resume, cancellation and independent output and engine acknowledgements.
+
+```sh
+cargo test --locked -p speech-cli --features engines live::
+cargo test --locked -p speech-cli --all-features
+cargo clippy --locked -p speech-cli --all-targets --all-features -- -D warnings
+cargo run --locked -p speech-cli --features engines -- talk --help
+```
+
+The [synthetic controller test](../apps/speech-cli/src/live/tests.rs) drives the following sequence. Times are input sample offsets. The fake sink counts 24 kHz source frames.
+
+| Input time | Observation | Expected action or event |
+| --- | --- | --- |
+| 160 ms | First utterance with EOU and 160 ms of silence | Respond and start A |
+| 190 ms | 30 ms of overlap, brief acknowledgement | Pause at cursor 72 |
+| 340 ms | 150 ms of silence | Backchannel and resume at 72 |
+| 370–380 ms | New overlap and substantive words | Pause, interrupt, invalidate A and reject late tokens and PCM |
+| 390 ms | Callback confirms cutoff at cursor 300 | One cancellation while A still owns the engine |
+| 540 ms | Second utterance reaches its endpoint | Queue B, start B when A releases |
+
+## Opt in to a hardware run
+
+Install the [desktop audio prerequisites](AUDIO.md#setup-and-verification), the pinned [TinyASR library and models](ASR.md) and a trusted [NeuTTS library, assets and authorized voice](TTS.md#native-installation-and-private-smoke-test). Configure the environment variables from those guides, including an absolute `TTS_LIBRARY`. Both workers open their engines before microphone acquisition. Supply `--device` and `--output-device` for specific device IDs. The defaults select the system microphone and speaker.
+
+```sh
+cargo run --release --locked -p speech-cli --features engines -- talk --mic --seconds 30 --language en --lang en --reply "I heard you. Please continue."
+```
+
+`--mic` is required. Capture defaults to 30 seconds, accepts 0.01 through 3600 seconds and pads a final short DSP block with zeros. At the limit or a fault the host stops input, cancels outstanding replies and joins the workers. Shutdown waits for synchronous native calls and any in-flight transport operation. The command writes JSONL actions, scheduler transitions, playback and capture reports to stdout. Reports include device IDs. It saves no raw PCM or text history.
+
+The default responder produces fixed offline text. Building with `--features engines,http-responder` also enables `--http-endpoint URL --http-model MODEL`. Specifying this pair opts into sending each policy-committed turn's current text snapshot, including any provisional suffix, to an OpenAI-compatible streaming endpoint. Supply the full chat completions URL over HTTPS or loopback HTTP and optionally set `SPEECH_HTTP_API_KEY` in the process environment. Requests have a 30-second timeout. A blocked read can delay release until it returns. Each turn is independent.
+
+## Interpretation and limits
+
+- The DSP worker pairs each microphone block with the next available 16 kHz block from the final CPAL render tap, including mute, padding and underrun silence. It supplies silence while idle or awaiting a complete reference block. `--mic-delay-ms` estimates the age of the first capture sample at the visitor, default 10 ms. Delay uses predicted playback minus estimated capture time, floored at zero. `late_reference_blocks` counts negative estimates. The microphone visitor provides per-stream statistics at close. Hardware clock alignment, drift correction and acoustic latency need measurement. A reported reference gap, device error or overrun ends the run. Restart after a route change. [Audio timing](AUDIO.md#echo-cancellation-on-a-dsp-worker)
+- The energy detector uses `--minimum-rms` (default 0.015). TinyASR runs independently. The host applies commits and provisional revisions within the current utterance by word end time. A positive EOU above 0.5 and 160 ms silence or the 650 ms silence fallback can trigger a reply with words. Late evidence after a wordless endpoint may miss that turn. The small Chinese and English backchannel list and energy threshold are heuristics.
+- Playback pauses after 30 ms of voiced overlap. A short acknowledgement or 150 ms of quiet can resume the same generation. Substantive words or 400 ms of persistent speech can invalidate it. The controller reconciles partial receipts from the submitted source cursor. Resampling makes that cursor an estimate. Device buffers can still contain previously submitted speech after cutoff. Measure the hardware tail and actual first muted callback separately from the policy action.
+- The ASR queues hold 100 capture blocks and 64 events. A generation uses a 16-delta channel, the bounded segmenter, serialized NeuTTS calls and up to 64 pending playback receipts. The player can backpressure synthesis. Capture never waits on model calls, network reads or output drain. Saturated ASR, reference, receipt or diagnostic queues surface errors. Check headset and speaker echo-only, double-talk, cough, disconnect and sustained-load cases on identified hardware before reporting live performance.
