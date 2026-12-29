@@ -9,6 +9,8 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
+        // The native resource handler embeds one JavaScript entry for offline use.
+        codeSplitting: false,
         entryFileNames: "app.js",
         assetFileNames: "[name][extname]",
       },

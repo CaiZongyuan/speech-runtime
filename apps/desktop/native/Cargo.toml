@@ -15,7 +15,8 @@ path = "src/main.rs"
 required-features = ["shell"]
 
 [features]
-shell = ["dep:nsh-core", "dep:nsh-platform-windows"]
+shell = ["speech", "dep:nsh-core", "dep:nsh-platform-windows"]
+speech = ["speech-runtime/native", "speech-runtime/tinyasr", "speech-runtime/neutts"]
 
 [dependencies]
 speech-runtime = { path = "../../../crates/speech-runtime", features = ["serde"] }
@@ -27,4 +28,8 @@ nsh-core = { git = "https://github.com/longbridge/nsh", rev = "152dd3098499afd41
 nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "152dd3098499afd415371adbff4e603ac2efea47", default-features = false, features = ["webview"], optional = true }
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
