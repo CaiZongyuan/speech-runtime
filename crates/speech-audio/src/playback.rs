@@ -1,6 +1,6 @@
 //! One generated audio stream per playback owner. Only the producer waits.
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream};
@@ -12,35 +12,99 @@ use crate::reference::{RenderReference, Tap};
 use crate::{AudioError, AudioReport, Direction, Endpoint, StreamStats, interleave, wav};
 
 const SOURCE_RATE: u32 = 24_000;
+const PLAYING: u8 = 0;
+pub(crate) const PAUSED: u8 = 1;
+pub(crate) const CANCELLED: u8 = 2;
 
 struct Control {
-    cancelled: AtomicBool,
+    request: AtomicU8,
+    device_rate: u32,
+    submitted_frames: AtomicU64,
+    paused_frames: AtomicU64,
     confirmed_frames: AtomicU64,
-    // The worker publishes the exact device-frame length before flushing.
+    // Publish both lengths before flushing the last, possibly rounded frame.
+    source_frames: AtomicU64,
     total_frames: AtomicU64,
 }
 
-/// Cloneable, single-generation cancellation request. The output callback
-/// confirms cutoff independently of the producer's progress.
+/// Cloneable, single-generation playback control. Only cancellation is final.
+/// Progress reports count submissions to CPAL, before hardware buffering.
 #[derive(Clone)]
 pub struct PlaybackCancellation(Arc<Control>);
 
 impl PlaybackCancellation {
-    fn new() -> Self {
+    fn new(device_rate: u32) -> Self {
         Self(Arc::new(Control {
-            cancelled: AtomicBool::new(false),
+            request: AtomicU8::new(PLAYING),
+            device_rate,
+            submitted_frames: AtomicU64::new(0),
+            paused_frames: AtomicU64::new(0),
             confirmed_frames: AtomicU64::new(u64::MAX),
+            source_frames: AtomicU64::new(u64::MAX),
             total_frames: AtomicU64::new(u64::MAX),
         }))
     }
 
+    /// Request provisional silence and retain the first unsubmitted sample.
+    pub fn pause(&self) {
+        let _ =
+            self.0
+                .request
+                .compare_exchange(PLAYING, PAUSED, Ordering::Release, Ordering::Relaxed);
+    }
+
+    /// Continue from the frozen content cursor unless cancellation won.
+    pub fn resume(&self) {
+        let _ =
+            self.0
+                .request
+                .compare_exchange(PAUSED, PLAYING, Ordering::Release, Ordering::Relaxed);
+    }
+
+    /// Requested state. [Self::paused_frames] tracks silence sent by the callback.
+    pub fn is_paused(&self) -> bool {
+        self.request() == PAUSED
+    }
+
     /// Request silence starting with the next callback that observes this flag.
     pub fn cancel(&self) {
-        self.0.cancelled.store(true, Ordering::Release);
+        self.0.request.store(CANCELLED, Ordering::Release);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.cancelled.load(Ordering::Acquire)
+        self.request() == CANCELLED
+    }
+
+    pub(crate) fn request(&self) -> u8 {
+        self.0.request.load(Ordering::Acquire)
+    }
+
+    /// Device-rate silence inserted for provisional pauses only.
+    pub fn paused_frames(&self) -> u64 {
+        self.0.paused_frames.load(Ordering::Acquire)
+    }
+
+    /// Content frames submitted at the negotiated rate. Excludes pauses,
+    /// underrun silence, final padding and cancellation silence.
+    pub fn submitted_device_frames(&self) -> u64 {
+        self.0.submitted_frames.load(Ordering::Acquire)
+    }
+
+    /// Nominal 24 kHz cursor derived from the actual device submissions.
+    /// Round down fractional source frames and cap at the known input end.
+    /// This is an estimate when resampling and does not measure audibility.
+    pub fn submitted_source_frames(&self) -> u64 {
+        let source = u128::from(self.submitted_device_frames()) * u128::from(SOURCE_RATE)
+            / u128::from(self.0.device_rate);
+        source.min(u128::from(self.0.source_frames.load(Ordering::Acquire))) as u64
+    }
+
+    pub(crate) fn report_pause(&self, frames: u64) {
+        self.0.paused_frames.store(frames, Ordering::Release);
+    }
+
+    pub(crate) fn report_submission(&self, frames: u64) {
+        self.0.submitted_frames.store(frames, Ordering::Release);
     }
 
     /// After output cutoff, read the final submitted device-frame count
@@ -152,7 +216,7 @@ where
     let channels = usize::from(config.channels);
     let rate = config.sample_rate;
     let capacity = rate as usize / 10;
-    let control = PlaybackCancellation::new();
+    let control = PlaybackCancellation::new(rate);
     let (mut tap, reference) = with_reference
         .then(|| Tap::new(rate, channels))
         .transpose()?
@@ -195,9 +259,10 @@ impl Worker {
         rate: u32,
         channels: usize,
         mut tx: Producer<T>,
-        monitor: Monitor,
+        mut monitor: Monitor,
         control: PlaybackCancellation,
     ) -> Result<Self, AudioError> {
+        monitor.playback = Some(control.clone());
         // Five ms plus 64 input frames of sinc lookahead fits within a
         // single 10 ms synthesis chunk even at fractional device rates.
         let block = rate as usize / 200;
@@ -306,6 +371,10 @@ impl Worker {
         self.monitor.poll()?;
         let total = (u128::from(self.source_frames) * u128::from(self.rate))
             .div_ceil(u128::from(SOURCE_RATE)) as u64;
+        self.control
+            .0
+            .source_frames
+            .store(self.source_frames, Ordering::Release);
         self.control.0.total_frames.store(total, Ordering::Release);
         while self.queued_frames < total && !self.control.is_cancelled() {
             self.input.resize(self.needed(), 0.0);
@@ -323,6 +392,8 @@ impl Worker {
 mod tests {
     use std::cell::Cell;
     use std::sync::mpsc;
+    use std::task::Poll;
+    use std::time::Duration;
 
     use cpal::{OutputStreamTimestamp, StreamInstant};
     use rtrb::Consumer;
@@ -337,7 +408,8 @@ mod tests {
     ) -> (Worker, Callback, Consumer<T>) {
         let (tx, rx) = RingBuffer::new(capacity * channels);
         let (callback, _, monitor) = stream_state(channels, rate, u64::MAX, capacity);
-        let worker = Worker::new(rate, channels, tx, monitor, PlaybackCancellation::new()).unwrap();
+        let worker =
+            Worker::new(rate, channels, tx, monitor, PlaybackCancellation::new(rate)).unwrap();
         (worker, callback, rx)
     }
 
@@ -346,6 +418,19 @@ mod tests {
             callback: StreamInstant::from_millis(ms),
             playback: StreamInstant::from_millis(ms + 20),
         }
+    }
+
+    fn notify_on_pressure(mut worker: Worker) -> (Worker, mpsc::Receiver<()>) {
+        let (blocked, ready) = mpsc::sync_channel(1);
+        let mut enqueue = worker.enqueue;
+        worker.enqueue = Box::new(move |samples| {
+            let written = enqueue(samples);
+            if !written {
+                let _ = blocked.try_send(());
+            }
+            written
+        });
+        (worker, ready)
     }
 
     #[test]
@@ -367,12 +452,19 @@ mod tests {
             }
             worker.flush(start).unwrap();
             assert_eq!(starts.get(), 1);
+            assert_eq!(worker.control.submitted_source_frames(), 0);
             let expected = (source.len() as u64 * u64::from(rate)).div_ceil(24_000);
             assert_eq!(rx.slots() as u64, expected * 2);
             let mut data = vec![0.0; 2 * rate as usize / 100];
             let mut played = Vec::new();
             for i in 0..10 {
                 callback.render_stream(&mut rx, &mut data, stamp(i * 10), &worker.control, None);
+                let submitted = ((i + 1) * u64::from(rate) / 100).min(expected);
+                assert_eq!(worker.control.submitted_device_frames(), submitted);
+                assert_eq!(
+                    worker.control.submitted_source_frames(),
+                    (submitted * 24_000 / u64::from(rate)).min(source.len() as u64)
+                );
                 for frame in data.as_chunks::<2>().0 {
                     assert_eq!(frame[0], frame[1]);
                     played.push(frame[0]);
@@ -410,8 +502,6 @@ mod tests {
 
     #[test]
     fn reference_contains_submitted_native_pcm_underrun_and_cutoff_silence() {
-        use std::task::Poll;
-
         let (mut worker, mut callback, mut rx) = fake_output::<u16>(16_000, 2, 1600);
         let (mut tap, mut reference) = Tap::new(16_000, 2).unwrap();
         let mut data = [0; 320];
@@ -455,6 +545,114 @@ mod tests {
         let stats = worker.monitor.wait_completed().unwrap();
         assert_eq!(stats.audio_frames, 80);
         assert_eq!(stats.underrun_frames, 80);
+        assert_eq!(worker.control.submitted_source_frames(), 120);
+    }
+
+    #[test]
+    fn pause_preserves_the_exact_cursor_under_backpressure() {
+        let (mut worker, mut callback, mut rx) = fake_output::<f32>(SOURCE_RATE, 1, 360);
+        let source: [f32; 480] = std::array::from_fn(|i| (i + 1) as f32 / 512.0);
+        worker.push(&source[..360], || Ok(())).unwrap();
+        let handle = worker.control.clone();
+        let mut first = [0.0; 72];
+        callback.render_stream(&mut rx, &mut first, stamp(0), &handle, None);
+        assert_eq!(first, source[..72]);
+        handle.pause();
+        handle.pause();
+        assert!(handle.is_paused());
+        assert_eq!(handle.paused_frames(), 0);
+        let (mut worker, blocked) = notify_on_pressure(worker);
+        let producer = std::thread::spawn(move || {
+            worker.push(&source[360..], || Ok(())).unwrap();
+            worker.flush(|| Ok(())).unwrap();
+            worker
+        });
+        blocked.recv_timeout(TIMEOUT).unwrap();
+        let mut data = [1.0; 120];
+        for ms in [3, 8, 13] {
+            callback.render_stream(&mut rx, &mut data, stamp(ms), &handle, None);
+            assert_eq!(data, [0.0; 120]);
+            assert_eq!(rx.slots(), 288);
+            assert_eq!(handle.submitted_source_frames(), 72);
+        }
+        assert_eq!(handle.paused_frames(), 360);
+        handle.resume();
+        handle.resume();
+        assert!(!handle.is_paused());
+        callback.render_stream(&mut rx, &mut data, stamp(18), &handle, None);
+        assert_eq!(data, source[72..192]);
+        let mut worker = producer.join().unwrap();
+        for (ms, expected) in [23, 28, 33].into_iter().zip(source[192..].chunks(120)) {
+            callback.render_stream(&mut rx, &mut data, stamp(ms), &handle, None);
+            assert_eq!(&data[..expected.len()], expected);
+            assert!(data[expected.len()..].iter().all(|&v| v == 0.0));
+        }
+        assert_eq!(handle.submitted_source_frames(), 480);
+        handle.pause(); // A late pause cannot hold up the final hardware drain.
+        callback.render_stream(&mut rx, &mut data, stamp(60), &handle, None);
+        let stats = worker.monitor.wait_completed().unwrap();
+        assert_eq!(stats.audio_frames, 480);
+        assert_eq!(stats.paused_frames, 360);
+        assert_eq!(stats.first_pause.unwrap().first_frame, 72);
+        assert_eq!(stats.first_pause.unwrap().device_ns, 23_000_000);
+        assert_eq!(stats.last.first_frame, 792);
+        assert_eq!(stats.clock_discontinuities, 0);
+        assert_eq!(stats.drift_ns, 0);
+        assert_eq!(stats.underruns, 0);
+        assert!(!stats.cancelled);
+    }
+
+    #[test]
+    fn paused_callbacks_advance_reference_time_and_keep_the_worker_alive() {
+        let (mut worker, mut callback, mut rx) = fake_output::<u16>(16_000, 2, 1600);
+        let (mut tap, mut reference) = Tap::new(16_000, 2).unwrap();
+        let token = worker.control.clone();
+        token.pause();
+        worker.push(&[0.25; 480], || Ok(())).unwrap();
+        worker.flush(|| Ok(())).unwrap();
+        let mut data = [0; 320];
+        // An immediate deadline distinguishes a live pause from a dead device
+        // without sleeping through the production five-second watchdog.
+        worker
+            .monitor
+            .wait_for_timeout(Duration::ZERO, |_| {
+                let offset = token.paused_frames();
+                if offset == 320 {
+                    return Some(());
+                }
+                callback.render_stream(
+                    &mut rx,
+                    &mut data,
+                    stamp(offset / 16),
+                    &token,
+                    Some(&mut tap),
+                );
+                assert_eq!(data, [32768; 320]);
+                assert_eq!(rx.slots(), 640);
+                let Poll::Ready(Some(block)) = reference.try_next_16k().unwrap() else {
+                    panic!()
+                };
+                assert_eq!(block.first_frame, offset);
+                assert_eq!(block.samples, [0.0; 160]);
+                assert_eq!(token.submitted_device_frames(), 0);
+                None
+            })
+            .unwrap();
+        assert!(matches!(
+            worker
+                .monitor
+                .wait_for_timeout(Duration::ZERO, |_| None::<()>),
+            Err(AudioError::Stalled)
+        ));
+        token.resume();
+        callback.render_stream(&mut rx, &mut data, stamp(20), &token, Some(&mut tap));
+        let Poll::Ready(Some(block)) = reference.try_next_16k().unwrap() else {
+            panic!()
+        };
+        assert_eq!(block.first_frame, 320);
+        assert!((block.samples[80] - 0.25).abs() < 0.001);
+        assert_eq!(token.submitted_device_frames(), 160);
+        assert_eq!(token.submitted_source_frames(), 240);
     }
 
     #[test]
@@ -466,15 +664,7 @@ mod tests {
         callback.render_stream(&mut rx, &mut data, stamp(0), &token, None);
         assert_eq!(data, [40960; 120]);
 
-        let (blocked, ready) = mpsc::channel();
-        let mut enqueue = worker.enqueue;
-        worker.enqueue = Box::new(move |samples| {
-            let written = enqueue(samples);
-            if !written {
-                blocked.send(()).unwrap();
-            }
-            written
-        });
+        let (mut worker, ready) = notify_on_pressure(worker);
         let producer = std::thread::spawn(move || {
             assert!(matches!(
                 worker.push(&[0.5; 480], || Ok(())),
@@ -484,10 +674,18 @@ mod tests {
         });
         ready.recv_timeout(TIMEOUT).unwrap();
         assert_eq!(rx.slots(), 360);
-        token.cancel();
-        token.cancel();
-        assert_eq!(token.confirmed_frames(), None);
+        token.pause();
         callback.render_stream(&mut rx, &mut data, stamp(5), &token, None);
+        assert_eq!(data, [32768; 120]);
+        assert_eq!(rx.slots(), 360);
+        token.cancel();
+        token.cancel();
+        token.resume();
+        token.pause();
+        assert!(token.is_cancelled());
+        assert!(!token.is_paused());
+        assert_eq!(token.confirmed_frames(), None);
+        callback.render_stream(&mut rx, &mut data, stamp(10), &token, None);
         assert_eq!(token.confirmed_frames(), Some(120));
         assert_eq!(data, [32768; 120]);
         let mut worker = producer.join().unwrap();
@@ -502,12 +700,14 @@ mod tests {
         assert!(stats.cancelled);
         assert_eq!(stats.audio_frames, 120);
         assert_eq!(stats.discarded_frames, 360);
-        assert_eq!(stats.cutoff.unwrap().first_frame, 120);
-        assert_eq!(stats.cutoff.unwrap().device_ns, 25_000_000);
+        assert_eq!(stats.paused_frames, 120);
+        assert_eq!(stats.cutoff.unwrap().first_frame, 240);
+        assert_eq!(stats.cutoff.unwrap().device_ns, 30_000_000);
         data.fill(0);
-        callback.render_stream(&mut rx, &mut data, stamp(10), &token, None);
+        callback.render_stream(&mut rx, &mut data, stamp(15), &token, None);
         assert_eq!(data, [32768; 120]);
         assert_eq!(token.confirmed_frames(), Some(120));
+        assert_eq!(token.submitted_source_frames(), 120);
     }
 
     #[test]
