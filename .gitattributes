@@ -1,0 +1,2 @@
+benchmarks/fixtures/*.jsonl text eol=lf
+models/*.fixture -text

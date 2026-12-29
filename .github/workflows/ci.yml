@@ -1,0 +1,70 @@
+name: Speech runtime
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: 1.98.0
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt,clippy --no-self-update
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y pkg-config libasound2-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo run --locked -p speech-cli -- models verify
+      - run: cargo run --locked -p speech-cli -- replay --trace benchmarks/fixtures/cancellation-v1.jsonl
+      - if: runner.os == 'Linux'
+        name: Link and run the host PCM C probe
+        run: |
+          cargo build --locked -p speech-ffi
+          cc -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include crates/speech-ffi/tests/smoke.c target/debug/libspeech_ffi.a -ldl -lpthread -lm -o target/debug/speech_pcm_smoke
+          target/debug/speech_pcm_smoke
+
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: wasm32-unknown-unknown, package: speech-runtime}
+          - {os: ubuntu-latest, target: aarch64-linux-android, package: speech-ffi}
+          - {os: macos-latest, target: aarch64-apple-ios, package: speech-ffi}
+          - {os: macos-latest, target: aarch64-apple-ios-sim, package: speech-ffi}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - run: rustup toolchain install 1.98.0 --profile minimal --target ${{ matrix.target }} --no-self-update
+      - run: cargo build --locked --release -p ${{ matrix.package }} --target ${{ matrix.target }}
+      - if: matrix.target == 'aarch64-linux-android'
+        name: Link the Android ARM64 C consumer
+        run: >-
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          --target=aarch64-linux-android26 -std=c11 -Wall -Wextra -Werror
+          -Icrates/speech-ffi/include crates/speech-ffi/tests/smoke.c
+          target/aarch64-linux-android/release/libspeech_ffi.a
+          -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/speech_pcm_smoke
+      - if: runner.os == 'macOS'
+        name: Link the iOS ARM64 C consumer
+        run: |
+          sdk=iphoneos
+          triple=arm64-apple-ios15.0
+          if [[ "${{ matrix.target }}" == aarch64-apple-ios-sim ]]; then
+            sdk=iphonesimulator
+            triple=arm64-apple-ios15.0-simulator
+          fi
+          xcrun --sdk "$sdk" clang -target "$triple" -std=c11 -Wall -Wextra -Werror \
+            -Icrates/speech-ffi/include crates/speech-ffi/tests/smoke.c \
+            target/${{ matrix.target }}/release/libspeech_ffi.a -liconv -framework Security \
+            -framework CoreFoundation -o target/speech_pcm_smoke

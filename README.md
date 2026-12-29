@@ -4,11 +4,30 @@
 
 **Lightweight, cross-platform, local-first streaming speech infrastructure in Rust.**
 
-Speech Runtime aims to make low-latency speech recognition, speech synthesis and full-duplex interaction reusable across desktop applications, mobile apps, browsers and agent runtimes. It will pair replaceable speech engines with a measurable, deterministic interaction layer and an offline Heuristic Learning research loop.
+The product is an **embeddable Rust speech runtime and SDK**. Applications will be able to use streaming recognition, synthesis and full-duplex interaction independently. The runtime will combine replaceable engines with deterministic interaction policies and reproducible benchmarks.
 
-> **Status: planning / pre-implementation.** The repository currently contains the development specification and issues, not a working engine. No performance results or platform support are claimed until measured.
+> **M0 in progress.** The workspace implements borrowed host PCM, transcript snapshots, bounded scheduling, render receipts, model ownership and deterministic replay. Speech inference, live echo cancellation and the full-duplex cascade are planned. [First M0 case](docs/CORE.md#first-conformance-case)
+
+## Run the M0 checks
+
+Use Rust 1.98.0 from the repository root. Local development uses [huacnlee/cargo](docs/PLAN.md#local-development). These commands use synthetic inputs and run headlessly. The first build needs access to the locked crates or a populated Cargo cache.
+
+```sh
+cargo test --locked --workspace
+cargo run --locked -p speech-cli -- conformance
+cargo run --locked -p speech-cli -- replay --trace benchmarks/fixtures/cancellation-v1.jsonl
+cargo run --locked -p speech-cli -- models verify
+```
+
+The cancellation case checks 16 observations, 480 rendered frames, two stale rejections, one duplicate receipt and one cancellation. These are synthetic assertions. [Replay format](benchmarks/README.md) · [Model manifest](docs/MODELS.md)
+
+Desktop audio is opt-in. Run `cargo run --locked -p speech-cli --features native -- devices` to enumerate devices. The same feature enables `record` and `play`. Linux needs ALSA development headers. [Desktop audio](docs/AUDIO.md)
+
+For **Android and iOS**, supply interleaved PCM and explicit interruption, route-change and resume signals through `HostAudioStream`. The experimental C static library wraps that interface. [Mobile integration](docs/MOBILE.md) · [C header](crates/speech-ffi/include/speech_pcm.h)
 
 ## First targets
+
+The CLI exercises the Rust SDK. Desktop and Web are development, testing and demo hosts. Core acceptance uses SDK tests, replay, CLI traces and real device measurements. The first reference machine runs Windows 11 with WASAPI. [Runtime boundary](docs/PLAN.md#runtime-and-hosts)
 
 - **Streaming dictation** — live provisional text, second-pass revisions, context/hotwords, conservative text cleanup and user-controlled output.
 - **Streaming TTS** — low-latency PCM playback, word timing, safe cancellation, and an explicit Chinese–English pronunciation evaluation.
@@ -38,8 +57,10 @@ Initial engine candidates: [TinyASR](https://github.com/dkaraush/tinyasr), [NeuT
 
 ## Development plan
 
+- [Core SDK contract and first conformance case](docs/CORE.md)
 - [Full engineering plan (English)](docs/PLAN.md)
 - [完整开发计划（简体中文）](docs/PLAN.zh-CN.md)
+- [Parallel work and acceptance criteria](docs/PLAN.md#5-delivery-plan) · [Local Cargo and worktree setup](docs/PLAN.md#local-development) · [Glossary](GLOSSARY.md)
 - [Master roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1)
 
 | Issue | Work package |
@@ -60,4 +81,6 @@ Inspired by [Beating Neural Nets with Code](https://trinkle23897.github.io/beati
 
 ## Scope and licenses
 
-No new model training, complete agent product, or guaranteed full platform parity in v0.1. Raw audio and private transcripts stay local by default; use opt-in recording for research. Project license selection is pending owner approval. Upstream code, model weights, voices and datasets retain their own terms; TinyASR's GPL and NeuTTS's conditional license must be reviewed before distribution. No model weights are bundled.
+v0.1 integrates existing engines and measures capabilities per platform. Model training and a complete agent product are outside its scope. Raw audio and private transcripts stay local by default. Research recording requires consent.
+
+Speech Runtime’s own code and documentation are [MIT licensed](LICENSE). Third-party code, weights, voices and datasets retain their own terms. Review each combination before distribution. Model downloads are opt-in.

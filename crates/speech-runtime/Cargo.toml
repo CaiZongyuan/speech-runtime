@@ -1,0 +1,22 @@
+[package]
+name = "speech-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+native = ["dep:speech-audio"]
+serde = ["dep:serde", "speech-core/serde"]
+
+[dependencies]
+speech-core.workspace = true
+speech-models.workspace = true
+serde = { workspace = true, optional = true }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+speech-audio = { path = "../speech-audio", features = ["native"], optional = true }
+
+[lints]
+workspace = true

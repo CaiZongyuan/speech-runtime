@@ -4,11 +4,30 @@
 
 **基于 Rust 的轻量、高性能、跨平台、本地优先流式语音基础设施。**
 
-Speech Runtime 面向桌面应用、移动端、浏览器及任意 Agent Runtime，提供可复用的低延迟语音识别、语音合成和全双工交互。通过可替换的语音模型、明确的实时交互策略，以及离线 Heuristic Learning 实验闭环，逐步提高系统的准确率、交互质量和计算效率。
+项目的核心交付是**可嵌入的 Rust 语音运行时与 SDK**。应用可按需接入流式识别、语音合成和全双工交互。运行时将提供可替换的引擎、可确定性回放的交互策略和可复现的基准评估。
 
-> **状态：规划与实现前阶段。** 当前仓库提供详细开发规范和 Issue，尚未声称已经完成运行时、性能实测或平台验证。
+> **M0 开发中。** 已实现宿主 PCM 借用、转写快照、有界调度、送播回执、模型生命周期和确定性回放。语音模型推理、实时回声消除和全双工级联待接入。[首个 M0 用例](docs/CORE.zh-CN.md#首个一致性用例)
+
+## 运行 M0 检查
+
+从仓库根目录使用 Rust 1.98.0，本地开发使用 [huacnlee/cargo](docs/PLAN.md#local-development)。以下命令使用合成输入，无需界面。首次构建需能下载锁定的 crate 或使用已填充的 Cargo 缓存。
+
+```sh
+cargo test --locked --workspace
+cargo run --locked -p speech-cli -- conformance
+cargo run --locked -p speech-cli -- replay --trace benchmarks/fixtures/cancellation-v1.jsonl
+cargo run --locked -p speech-cli -- models verify
+```
+
+合成取消用例核对 16 条观测、480 帧送播、2 次过期拒绝、1 次重复回执和 1 次取消。[回放格式](benchmarks/README.md) · [模型清单](docs/MODELS.md)
+
+桌面音频按需启用。运行 `cargo run --locked -p speech-cli --features native -- devices` 枚举设备。同一特性提供 `record` 和 `play`。Linux 需要 ALSA 开发头文件。[桌面音频](docs/AUDIO.md)
+
+**Android 和 iOS** 宿主通过 `HostAudioStream` 传入交错 PCM，并显式通知中断、路由变化和恢复。实验性 C 静态库封装这一接口。[移动端集成](docs/MOBILE.md) · [C 头文件](crates/speech-ffi/include/speech_pcm.h)
 
 ## 首期场景
+
+CLI 通过公开 Rust API 验证运行时。桌面端和 Web 端用于开发、测试和演示。核心通过 SDK 测试、确定性回放、CLI 轨迹和真实设备测量验收。首台基准机采用 Windows 11 和 WASAPI。[运行时与宿主边界](docs/PLAN.zh-CN.md#运行时与宿主)
 
 - **智能流式语音输入**：实时临时文字、二次解码与修订、动态上下文热词、保守文本整理和用户可控提交。
 - **流式 TTS**：低延迟 PCM、词级时间戳、可靠取消；建立中文模式英文读音的独立评估。
@@ -38,8 +57,10 @@ flowchart LR
 
 ## 开发计划
 
+- [Core SDK 契约与首个一致性用例](docs/CORE.zh-CN.md)
 - [完整开发计划（中文）](docs/PLAN.zh-CN.md)
 - [Full engineering plan (English)](docs/PLAN.md)
+- [并行开发与验收](docs/PLAN.zh-CN.md#5-实际实施顺序) · [本地 Cargo 与工作树设置](docs/PLAN.zh-CN.md#本地开发) · [术语表](GLOSSARY.md)
 - [主 Roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1)
 
 | Issue | 工作包 |
@@ -60,4 +81,6 @@ flowchart LR
 
 ## 范围与授权
 
-v0.1 不训练新模型，不构建完整 Agent 产品，也不预先承诺所有平台功能一致。音频与私人转录默认留在本地，科研采集需要授权。项目自身许可证待所有者确认；第三方模型/代码、权重、声音和数据各自遵守原许可证。TinyASR GPL 和 NeuTTS 条件式许可在分发前必须审查；仓库不打包模型权重。
+v0.1 聚焦接入现有引擎和实测各平台能力，模型训练和完整 Agent 产品在本期范围之外。原始音频与私人转录默认留在本地，科研录音需要授权。
+
+Speech Runtime 自研代码和文档采用 [MIT 许可证](LICENSE)。第三方代码、权重、声音和数据集分别遵守各自的条款，分发前按实际组合审查。模型由用户主动下载。
