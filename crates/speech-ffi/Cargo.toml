@@ -9,8 +9,14 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+tinyasr = ["speech-runtime/tinyasr", "dep:serde_json"]
+
 [dependencies]
 speech-runtime.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+serde_json = { workspace = true, optional = true }
 
 # Only this C boundary needs unsafe operations.
 [lints.rust]

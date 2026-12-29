@@ -1,5 +1,7 @@
-//! Experimental C contracts in include/speech_pcm.h and include/speech_scheduler.h.
+//! Experimental C contracts for host PCM, scheduling and optional native recognition.
 
+#[cfg(all(feature = "tinyasr", not(target_family = "wasm")))]
+mod asr;
 mod scheduler;
 
 use speech_runtime::{
@@ -40,6 +42,10 @@ pub enum Status {
     InvalidRange = 22,
     Backpressure = 23,
     SchedulerClosed = 24,
+    #[cfg(all(feature = "tinyasr", not(target_family = "wasm")))]
+    WrongThread = 25,
+    #[cfg(all(feature = "tinyasr", not(target_family = "wasm")))]
+    ModelError = 26,
 }
 
 impl From<StreamError> for Status {
@@ -82,6 +88,15 @@ fn guard(operation: impl FnOnce() -> Result<(), Status> + UnwindSafe) -> Status 
 
 fn check_pointer<T>(target: *const T) -> Result<(), Status> {
     if target.is_null() || !target.is_aligned() {
+        return Err(Status::InvalidArgument);
+    }
+    Ok(())
+}
+
+fn check_array<T>(data: *const T, len: usize) -> Result<(), Status> {
+    check_pointer(data)?;
+    let layout = Layout::array::<T>(len).map_err(|_| Status::InvalidArgument)?;
+    if data.addr().checked_add(layout.size()).is_none() {
         return Err(Status::InvalidArgument);
     }
     Ok(())
@@ -161,12 +176,8 @@ unsafe fn accept<T: RefUnwindSafe>(
     as_pcm: impl FnOnce(&[T]) -> Pcm<'_> + UnwindSafe,
 ) -> Status {
     let submit = |stream: &mut HostAudioStream| {
-        let layout = Layout::array::<T>(sample_count).map_err(|_| Status::InvalidArgument)?;
-        if samples.is_null()
-            || !samples.is_aligned()
-            || samples.addr().checked_add(layout.size()).is_none()
-            || frame.discontinuity > 1
-        {
+        check_array(samples, sample_count)?;
+        if frame.discontinuity > 1 {
             return Err(Status::InvalidArgument);
         }
         let position = FramePosition {
