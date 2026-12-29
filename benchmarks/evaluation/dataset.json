@@ -1,0 +1,47 @@
+{
+  "schema": "speech.dataset.v1",
+  "source": "speech-runtime synthetic scoring examples",
+  "revision": "1",
+  "license": "MIT",
+  "basis": "synthetic",
+  "retention": "Synthetic case data may be retained with the project.",
+  "retain_observations": true,
+  "index": {
+    "path": "index.jsonl",
+    "sha256": "d6381bd13220465950c7b9143269237bc5da9c4469c13b992de3cac54db023a8"
+  },
+  "partitions": [
+    {
+      "kind": "asr",
+      "split": "holdout",
+      "labels": {
+        "path": "asr.holdout.labels.jsonl",
+        "sha256": "c630e43871257f4aa19aef6fdc4803995a033b199598e7e04bd5eba790423408"
+      }
+    },
+    {
+      "kind": "asr",
+      "split": "dev",
+      "labels": {
+        "path": "asr.labels.jsonl",
+        "sha256": "636da86aa1d484b04215130916eca34d8448852bfee9546542b6116478eeaff8"
+      }
+    },
+    {
+      "kind": "duplex",
+      "split": "dev",
+      "labels": {
+        "path": "duplex.labels.jsonl",
+        "sha256": "5b15cf48f78fca19df5220bfe019e99a058d18d5326003ddf363d6e5256274b4"
+      }
+    },
+    {
+      "kind": "tts",
+      "split": "dev",
+      "labels": {
+        "path": "tts.labels.jsonl",
+        "sha256": "aa5d3cdf4dd24f4fb77642bd35072335742b8e4316db4580db3e44439c305828"
+      }
+    }
+  ]
+}

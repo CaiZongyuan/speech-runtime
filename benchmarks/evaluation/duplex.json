@@ -1,0 +1,15 @@
+{
+  "schema": "speech.bench.v1",
+  "evaluator": "speech.metrics.v1",
+  "kind": "duplex",
+  "split": "dev",
+  "dataset": {
+    "path": "dataset.json",
+    "sha256": "180998b4ffa073fe093551d78cbcdbee07db40d7328d9aedf588010929c175f6"
+  },
+  "observations": {
+    "path": "duplex.observations.jsonl",
+    "sha256": "11227676e8f3c3de9d27f0135cbaae60e9f38669a938d56ab9baf9610c4f0cb1"
+  },
+  "producer": null
+}

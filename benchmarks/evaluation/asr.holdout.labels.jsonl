@@ -1,0 +1,1 @@
+{"schema":"speech.label.v1","id":"held-en","value":{"language":"en","category":"short","target":{"type":"asr","reference":"read","hotwords":[],"onset_ms":20,"end_ms":220,"audio_ms":250}}}
