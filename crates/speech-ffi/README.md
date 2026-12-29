@@ -1,6 +1,6 @@
 # Experimental C ABI
 
-The static library exports two independently versioned APIs. Use the matching
+The static library exports independently versioned APIs. Use the matching
 headers and pass their version constants at creation. Handles belong to the
 caller. Stop all users before returning each handle through its owning slot.
 Destroy clears that slot and accepts a null handle. After a caught Rust panic,
@@ -16,6 +16,13 @@ rejection run in constant time without allocating or retaining samples.
 The [PCM header](include/speech_pcm.h) specifies sample lengths, clock domains,
 interruption, permission loss and restart behavior. The [original C caller](tests/smoke.c)
 exercises those operations with synthetic buffers.
+
+## Optional streaming ASR
+
+Build with `--features tinyasr` to use the [native recognition API](include/speech_asr.h).
+One dedicated host worker creates a verified TinyASR session, pushes borrowed
+16 kHz mono floats, drains ordered JSONL and releases the handle. See the
+[Windows and mobile checks](../../docs/ASR-FFI.md) and [C11 caller](tests/asr.c).
 
 ## Scheduler and tickets
 
