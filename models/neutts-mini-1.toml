@@ -1,0 +1,118 @@
+schema_version = 1
+
+# Observed Mini 1 CPU profile. Only metadata is stored here. Acquire gated assets separately.
+[[models]]
+id = "neutts-mini-1-q8-mei"
+synthetic = false
+engine_revision = "508ae30ef672c0c523365d1671fbbd29851ada4d"
+languages = ["zh", "en"]
+sample_rate_hz = 24000
+quantization = "q8_0"
+
+[[models.assets]]
+role = "backbone"
+path = "cache/neutts/neutts-backbone-q8_0.gguf"
+source_uri = "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-backbone-q8_0.gguf"
+source_revision = "0d00c58515ae2063ef41a9781a64005a0bab6ed0"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 54083840
+sha256 = "03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119"
+
+[[models.assets]]
+role = "decoder"
+path = "cache/neutts/neutts-decoder-q8_0.gguf"
+source_uri = "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.gguf"
+source_revision = "0d00c58515ae2063ef41a9781a64005a0bab6ed0"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 24452704
+sha256 = "3d08dd4dc9ba827b15aa14dc6e3f84bf5fee78d72f4e70ceb204090025bdc72d"
+
+[[models.assets]]
+role = "voice"
+path = "cache/neutts/voices/mei.mtv"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#voices/mei.mtv"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1 and FLEURS CC BY 4.0"
+size_bytes = 92596
+sha256 = "e590e90b3300548838bf66dbe6608e39f7bdaa089818bafce715e20631640819"
+
+[[models.assets]]
+role = "voice_metadata"
+path = "cache/neutts/voices/voices.json"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#voices/voices.json"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 2375
+sha256 = "6718387335c247093c084b7e2a6f765c76df36d623ed8c418bd4e8a1f4f071ff"
+
+[[models.assets]]
+role = "zh_g2p"
+path = "cache/neutts/neutts-data/zh_g2p.bin"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#neutts-data/zh_g2p.bin"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 14364384
+sha256 = "07db49a42334a808513a469bdc49d0b710fbabf855e69af0b8482a3f8c2aee30"
+
+[[models.assets]]
+role = "acronyms_base"
+path = "cache/neutts/neutts-data/base/acronyms.txt"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#neutts-data/base/acronyms.txt"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 270
+sha256 = "93b6e194c204f7232f70d2a8b31efed1cac33152ee4b86491b42ecda56db6dc3"
+
+[[models.assets]]
+role = "acronyms_english"
+path = "cache/neutts/neutts-data/english/acronyms.txt"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#neutts-data/english/acronyms.txt"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 484
+sha256 = "1d1a6e68cd2150640a93174375f1859cc3899d035b9dd9c09b61d6405f502bc4"
+
+[[models.assets]]
+role = "acronyms_french"
+path = "cache/neutts/neutts-data/french/acronyms.txt"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#neutts-data/french/acronyms.txt"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 28
+sha256 = "494f628edddb5db7c54165a1f81551186fca12f9f033a6af544ce3d09b8d8147"
+
+[[models.assets]]
+role = "acronyms_german"
+path = "cache/neutts/neutts-data/german/acronyms.txt"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#neutts-data/german/acronyms.txt"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 226
+sha256 = "b55309055fa8e56407920b11163567d6144d6e0704bc3754eb32b26eed09bd8d"
+
+[[models.assets]]
+role = "acronyms_korean"
+path = "cache/neutts/neutts-data/korean/acronyms.txt"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#neutts-data/korean/acronyms.txt"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 42
+sha256 = "f386d1aa96712059d8561dd2e95604d6f5e363030520541316e8fff97628c2ca"
+
+[[models.assets]]
+role = "acronyms_portuguese"
+path = "cache/neutts/neutts-data/portuguese/acronyms.txt"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#neutts-data/portuguese/acronyms.txt"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 35
+sha256 = "c1cc197e5a44254af53758321b1f179ed22911368dfb1ce0e06c85f184ac23c4"
+
+[[models.assets]]
+role = "acronyms_spanish"
+path = "cache/neutts/neutts-data/spanish/acronyms.txt"
+source_uri = "https://pypi.org/project/neutts/2.0.1/#neutts-data/spanish/acronyms.txt"
+source_revision = "2.0.1"
+license = "NeuTTS Open License 1.1, see upstream notices"
+size_bytes = 52
+sha256 = "b07a6c5c9cfb3192ceb548c98c10e0b7ea285c136e59cd4cceadbe5b6c8e25e6"

@@ -16,6 +16,9 @@ use tempfile::NamedTempFile;
 
 #[derive(Args, Clone)]
 pub struct Voice {
+    /// Verify the locked Mini 1 Q8 weights, stock Mei voice and frontend before loading.
+    #[arg(long)]
+    verify_stock: bool,
     /// Stock or authorized .mtv file. Defaults to TTS_VOICE.
     #[arg(long)]
     voice: Option<PathBuf>,
@@ -30,6 +33,40 @@ pub struct Voice {
 
 fn required(name: &str) -> Result<String> {
     env::var(name).map_err(|_| format!("configure {name} for NeuTTS (see docs/TTS.md)").into())
+}
+
+fn verify_stock(config: &NeuTtsConfig) -> Result<()> {
+    use speech_models::manifest::Manifest;
+    let lock = Manifest::parse(
+        include_str!("../../../models/neutts-mini-1.toml"),
+        &config.data_dir,
+    )?;
+    for asset in &lock.models()[0].assets {
+        let path = match asset.role.as_str() {
+            "backbone" => config.backbone.clone(),
+            "decoder" => config.decoder.clone(),
+            "voice" => config.voice.clone(),
+            "voice_metadata" => config.voice.with_file_name("voices.json"),
+            _ => config.data_dir.join(
+                asset
+                    .path
+                    .strip_prefix("cache/neutts/neutts-data/")
+                    .ok_or("unknown frontend asset")?,
+            ),
+        };
+        asset.verify_file(&path)?;
+        if asset.role == "voice_metadata" {
+            let catalog: serde_json::Value = serde_json::from_reader(std::fs::File::open(path)?)?;
+            if catalog["mei"]["language"] != config.voice_language
+                || catalog["mei"]["transcript"] != config.transcript
+            {
+                return Err(
+                    "reference language or transcript differs from the selected stock voice".into(),
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Voice {
@@ -53,6 +90,9 @@ impl Voice {
             transcript: required("TTS_TRANSCRIPT")?,
             voice_language: required("TTS_VOICE_LANGUAGE")?,
         };
+        if self.verify_stock {
+            verify_stock(&config)?;
+        }
         // SAFETY: the operator supplies an absolute trusted NeuTTS 2.0.1 library
         // through process configuration. The adapter checks its ABI on this worker.
         let engine = unsafe { NeuTts::open(&config) }?;

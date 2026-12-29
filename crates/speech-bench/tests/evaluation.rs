@@ -16,6 +16,26 @@ fn evaluate(name: &str, destination: &Path) -> Report {
 }
 
 #[test]
+fn baseline_preflight_rejects_incomplete_and_synthetic_bundles() {
+    let tmp = tempdir().unwrap();
+    assert!(
+        speech_bench::baseline(tmp.path())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("asr/dev")
+    );
+    evaluate("asr", &tmp.path().join("asr/dev"));
+    assert!(
+        speech_bench::baseline(tmp.path())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("synthetic")
+    );
+}
+
+#[test]
 fn asr_counts_edits_and_term_presence_before_aggregating() {
     let temp = tempdir().unwrap();
     let result = evaluate("asr", &temp.path().join("out"));

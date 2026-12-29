@@ -101,6 +101,11 @@ enum Command {
         #[arg(long)]
         candidate: PathBuf,
     },
+    /// Verify six independently evaluated run bundles and print review pins.
+    Baseline {
+        #[arg(long)]
+        runs: PathBuf,
+    },
     #[cfg(all(
         feature = "native",
         any(target_os = "windows", target_os = "linux", target_os = "macos")
@@ -201,6 +206,7 @@ fn run(command: Command) -> Result<()> {
             baseline,
             candidate,
         } => print_json(&speech_bench::compare(&baseline, &candidate)?),
+        Command::Baseline { runs } => print_json(&speech_bench::baseline(&runs)?),
         #[cfg(all(
             feature = "native",
             any(target_os = "windows", target_os = "linux", target_os = "macos")

@@ -1,4 +1,6 @@
 //! Independent scoring of pinned observations. No engine or policy runs here.
+mod baseline;
+pub use baseline::{BaselineReview, RunPin, baseline};
 mod input;
 mod metrics;
 mod score;
