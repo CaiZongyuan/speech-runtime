@@ -16,7 +16,6 @@ import wave
 SAMPLE_RATE = 16_000
 SAMPLE_NS = 1_000_000_000 // SAMPLE_RATE
 THREADS = 1
-BEAM = 4
 PROVENANCE = {"source", "revision", "license", "basis", "retention", "retain_observations"}
 GROUPS = ("speaker", "session", "source", "input_sha256")
 DEV_FIELDS = {"wav", "frames", "language", "category", "reference"}
@@ -62,6 +61,11 @@ def prepare(corpus_path, expected_sha256, out):
     ):
         raise ValueError("invalid corpus provenance")
 
+    # The corpus owner fixes a common scoring vocabulary for all dev clips.
+    # Decoder hints are provided separately and never inferred from labels.
+    terms = corpus.get("dev_hotwords", [])
+    if not isinstance(terms, list) or not all(valid_name(term) for term in terms):
+        raise ValueError("expected a list of nonempty dev hotwords")
     index, labels, dev = [], [], []
     seen = set()
     groups = {}
@@ -96,7 +100,7 @@ def prepare(corpus_path, expected_sha256, out):
         labels.append(row("label", sample_id, {
             "language": clip["language"], "category": clip["category"],
             "target": {
-                "type": "asr", "reference": clip["reference"], "hotwords": [],
+                "type": "asr", "reference": clip["reference"], "hotwords": terms,
                 "onset_ms": 0, "end_ms": duration, "audio_ms": duration,
             },
         }))
@@ -106,6 +110,8 @@ def prepare(corpus_path, expected_sha256, out):
         raise ValueError("no dev clips")
     has_holdout = "holdout" in groups.values()
     fields = {"schema", "clips", *PROVENANCE}
+    if "dev_hotwords" in corpus:
+        fields.add("dev_hotwords")
     if has_holdout:
         fields.add("holdout_labels_sha256")
     if set(corpus) != fields:
@@ -202,8 +208,10 @@ def recognize(args, clips):
                 command = [
                     args.speech, "asr", "--file", wav, "--models", args.models,
                     "--language", clip["language"], "--verbatim",
-                    "--threads", str(THREADS), "--beam", str(BEAM),
+                    "--threads", str(THREADS), "--beam", str(args.beam),
                 ]
+                command.extend(f"--hotword={term}" for term in args.hotword)
+                command.extend(f"--context={term}" for term in args.context)
                 log = events_dir / f"{i:06}.jsonl"
                 with log.open("xb") as stdout:
                     subprocess.run(command, stdout=stdout, check=True)
@@ -233,7 +241,8 @@ def run(args):
     dirty = version("git", "status", "--porcelain", "--", "Cargo.toml", "Cargo.lock", ".cargo",
                     "crates", "apps/speech-cli", "models/tinyasr.toml")
     config = write_pin(args.out / "config.json", {
-        "schema": "speech.asr.config.v1", "beam": BEAM, "threads": THREADS,
+        "schema": "speech.asr.config.v1", "beam": args.beam, "threads": THREADS,
+        "hotwords": args.hotword, "context": args.context,
         "profile": args.profile, "library_sha256": library_sha256,
         "verbatim": True, "normalization": "speech.metrics.v1", "clock": "clip-samples-v1",
         "runtime_dirty": bool(dirty),
@@ -275,6 +284,9 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True, help="new local directory")
     parser.add_argument("--speech", type=Path, required=True, help="path to a TinyASR-enabled speech CLI")
     parser.add_argument("--models", type=Path, required=True)
+    parser.add_argument("--beam", type=int, choices=range(1, 33), default=4, metavar="1..32")
+    parser.add_argument("--hotword", action="append", default=[], help="fixed decoder hint for every clip")
+    parser.add_argument("--context", action="append", default=[], help="approved context for every clip")
     parser.add_argument("--runtime-root", type=Path, default=Path.cwd(), help="CLI source checkout")
     parser.add_argument("--profile", choices=["debug", "release"], required=True)
     parser.add_argument("--cpu", required=True)

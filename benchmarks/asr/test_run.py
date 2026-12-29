@@ -64,6 +64,16 @@ class CorpusTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "cross-split " + field):
                         self.prepare()
 
+    def test_scoring_terms_stay_out_of_inference(self):
+        self.corpus["dev_hotwords"] = ["A.B", "absent"]
+        _, clips = self.prepare()
+        self.assertNotIn("dev_hotwords", clips[0])
+        label = json.loads((self.root / "run/dev.labels.jsonl").read_bytes())
+        self.assertEqual(label["value"]["target"]["hotwords"], ["A.B", "absent"])
+        self.corpus["dev_hotwords"] = "invalid"
+        with self.assertRaisesRegex(ValueError, "dev hotwords"):
+            self.prepare("invalid")
+
     def test_rejects_untrusted_corpus_and_invalid_membership(self):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             self.prepare(digest="0" * 64)
@@ -90,6 +100,7 @@ class CorpusTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("SPEECH_TEST_CLI"), "set SPEECH_TEST_CLI for local TinyASR")
     def test_cli_scores_only_dev_with_no_holdout_file(self):
         self.dev.update(language="en", reference="")
+        self.corpus["dev_hotwords"] = ["scored"]
         path = self.root / "corpus.json"
         path.write_bytes(run.encode(self.corpus))
         out = self.root / "run"
@@ -98,8 +109,13 @@ class CorpusTests(unittest.TestCase):
             "--speech", os.environ["SPEECH_TEST_CLI"], "--models", os.environ["SPEECH_TINYASR_MODELS"],
             "--profile", "debug", "--cpu", platform.processor() or platform.machine(),
             "--simd", "runtime dispatch", "--out", out,
+            "--beam", "1", "--hotword", "Rust", "--context", "PyTorch",
         ]
         report = json.loads(subprocess.check_output(command))
+        config = json.loads((out / "config.json").read_bytes())
+        self.assertEqual(config["hotwords"], ["Rust"])
+        self.assertEqual(config["context"], ["PyTorch"])
+        self.assertEqual(config["beam"], 1)
         self.assertEqual(report["overall"]["cases"], 1)
         self.assertEqual(report["split"], "dev")
         self.assertEqual(report["dataset"]["dataset_sha256"], run.sha256(out / "dataset.json"))

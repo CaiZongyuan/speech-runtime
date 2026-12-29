@@ -39,6 +39,33 @@ python3.13 benchmarks/asr/run.py `
 
 Use the actual executable path, build profile, CPU and SIMD settings on other hosts. For example, on Linux or macOS pass `--speech target/debug/speech` and set the library path to the corresponding shared object. Pass `--runtime-root` when the CLI was built from a different checkout. Its Git HEAD, Rust workspace status, lockfiles and active `cargo -Vv` and `rustc -Vv` describe the source and environment at invocation. Retain the executable and library hashes to identify prebuilt binaries. A dirty tree or a stale executable limits attribution to a source commit.
 
+### Exercise technical vocabulary with synthetic speech
+
+On Windows with Microsoft Huihui Desktop and Microsoft Zira Desktop installed, [prepare the technical sample](../benchmarks/asr/technical.py) once. It reads the 14 pinned [listening prompts](../benchmarks/tts/listening-v1.tsv), keeps their original text, and synthesizes 16 kHz mono WAVs locally. Use the reviewed corpus digest printed by the script. Keep one corpus for all four configurations. Different OS voice builds can change the PCM and digest.
+
+The corpus fixes ten scored terms for every clip, including two distractors, Kubernetes and Docker. The producer supplies the decoder arguments independently. The same hints are used for all clips in each enabled run. Only the pinned evaluator reads the scoring labels. Set `SPEECH_TINYASR_LIBRARY` and `SPEECH_TINYASR_MODELS` as above and run with official Rust and Cargo 1.98.0 on the AVX2 reference host.
+
+```powershell
+python3.13 benchmarks/asr/technical.py local-data/technical-v1
+$corpus = 'local-data/technical-v1/corpus.json'
+$digest = (Get-FileHash $corpus -Algorithm SHA256).Hash.ToLowerInvariant()
+$env:TINYASR_X86 = 'avx2'
+cargo build --locked --release -p speech-cli --features tinyasr
+$common = @('--corpus', $corpus, '--sha256', $digest, '--speech', 'target/release/speech.exe',
+            '--models', $env:SPEECH_TINYASR_MODELS, '--profile', 'release',
+            '--cpu', (Get-CimInstance Win32_Processor).Name.Trim(), '--simd', 'x86_64 runtime dispatch, AVX2 cap')
+$hints = @('--hotword', 'PyTorch', '--hotword', 'AlphaFold', '--hotword', 'getUserID',
+           '--hotword', 'Kubernetes', '--hotword', 'Ada Lovelace', '--context', 'hello transformer API GPU Docker')
+foreach ($beam in 1,4) {
+    python3.13 benchmarks/asr/run.py @common --beam $beam --out "local-data/technical-v1/beam-$beam-off"
+    if ($LASTEXITCODE) { throw 'Unbiased run failed' }
+    python3.13 benchmarks/asr/run.py @common @hints --beam $beam --out "local-data/technical-v1/beam-$beam-on"
+    if ($LASTEXITCODE) { throw 'Biased run failed' }
+}
+```
+
+Each configuration has a distinct `config.json` digest. Report the individual summaries side by side. `speech compare` requires identical conditions. These synthetic cases measure the combined effects of desktop pronunciation, script, segmentation and recognition. They provide a development check for absent terms, spelling and punctuation.
+
 ## Index another authorized local corpus
 
 Have the dataset owner pin the exact bytes of a UTF-8 `corpus.json` with SHA-256 before inference and supply the reviewed lowercase digest with `--sha256`. Use consistent opaque IDs across releases. The runner sorts by ID and rejects duplicates and cross-split reuse of any speaker, session, original recording source or PCM hash before inference. Split assignments belong to the corpus owner. Include all known memberships within the indexed corpus.
@@ -48,13 +75,14 @@ Have the dataset owner pin the exact bytes of a UTF-8 `corpus.json` with SHA-256
 | Corpus | `schema` = `speech.asr.corpus.v1`, `source`, exact `revision`, `license` or consent terms in that field, `basis` (`licensed`, `consented` or `synthetic`), `retention`, authorized `retain_observations: true` and a `clips` array |
 | Every clip | String `id`, `split` (`train`, `dev` or `holdout`), `speaker`, `session`, `source` and `input_sha256` |
 | Dev clips only | `wav` relative to the index directory, integer `frames`, `language` (`en`, `zh-Hans` or `zh-Hant`), `category` and unchanged `reference` string |
+| Optional corpus field | `dev_hotwords`, a list of scoring terms shared by every dev label. The default is an empty list. |
 | Corpus with holdout membership | Reviewer-supplied `holdout_labels_sha256`. Keep holdout labels with the reviewer. Train and holdout entries contain membership only. |
 
 The canonical input is mono signed 16-bit little-endian PCM at 16,000 Hz. Compute `input_sha256` over sample bytes alone, excluding WAV headers. With Python's `wave` reader on little-endian machines this is `hashlib.sha256(wav.readframes(wav.getnframes())).hexdigest()` on a newly opened file. The producer checks format, frame count and content, then stages those exact samples in one temporary WAV. Use short clips within the [evaluator limits](EVALUATION.md#input-contract), including 64 KiB per observation row with all snapshots. A failure exits nonzero. A completed bundle has `report/run.json`.
 
 ## Interpret a run
 
-- `dataset.json` pins the complete membership index and dev labels. `asr.json` pins that dataset and `observations.jsonl`. The independent evaluator alone applies `speech.metrics.v1` normalization. It retains punctuation. The CLI uses `--verbatim` with one thread, beam 4 and no bias terms. Hotword ratios have zero denominators.
+- `dataset.json` pins the complete membership index and dev labels. `asr.json` pins that dataset and `observations.jsonl`. The independent evaluator alone applies `speech.metrics.v1` normalization. It retains punctuation. The CLI uses `--verbatim` with one thread. The default is beam 4 with no hints. Set `--beam` and repeat `--hotword` and `--context` for fixed inputs across a run. These values appear in the local configuration. A corpus without scored terms has zero hotword denominators.
 - `config.json` records the decoder settings and library digest. `provenance.json` maps each sample ID to a hashed raw CLI log under `events/` and records the executable, producer script and corpus hashes. Logs and evaluation traces contain text. The numeric seed field is zero because the CLI exposes no sampling seed. A new process loads the model for each clip. OS caches can be warm.
 - The producer preserves raw stable text and the exact provisional suffix, including leading spaces. EOU events remain in raw logs. The evaluator history renumbers transcript snapshots consecutively and includes explicit replacements and the final event. The runner rejects incomplete streams. `report/` contains the evaluator's trace, cases, metrics, summary and run manifest.
 - The virtual offline clock advances with consumed samples. Source, availability and action share the synchronous push boundary in whole milliseconds, rounded down. The reference interval spans the clip. `first_partial_ms` measures audio consumed from file start. `final_ms` is structurally zero at EOF. Live onset and finalization latency require separate annotated, paced measurements.
