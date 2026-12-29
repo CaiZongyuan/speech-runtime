@@ -39,6 +39,44 @@ impl std::fmt::Display for ReplyError {
 }
 impl std::error::Error for ReplyError {}
 
+/// Forward one segment's ordered events, checking the ticket at every callback.
+/// The returned source frame count describes generated PCM, independent of playback.
+pub fn synthesize_segment(
+    ticket: &Ticket,
+    engine: &mut dyn TtsEngine,
+    request: TtsRequest<'_>,
+    mut emit: impl FnMut(TtsEvent) -> Result<(), TtsError>,
+) -> Result<u64, TtsError> {
+    if request.request != ticket.id() {
+        return Err(TtsError::InvalidInput("mismatched generation"));
+    }
+    let stopped = || ticket.is_cancelled() || ticket.is_released();
+    if stopped() {
+        return Err(TtsError::Cancelled);
+    }
+    let mut next_frame = 0;
+    engine.synthesize(request, &stopped, &mut |event| {
+        if stopped() {
+            return Err(TtsError::Cancelled);
+        }
+        let (generation, part) = match &event {
+            TtsEvent::Pcm(chunk) => {
+                if chunk.first_frame != next_frame || chunk.samples.is_empty() {
+                    return Err(TtsError::InvalidOutput("discontinuous PCM"));
+                }
+                next_frame += chunk.samples.len() as u64;
+                (chunk.request, chunk.segment)
+            }
+            TtsEvent::Word(word) => (word.request, word.segment),
+        };
+        if generation != ticket.id() || part != request.segment {
+            return Err(TtsError::InvalidOutput("stale generation or segment"));
+        }
+        emit(event)
+    })?;
+    Ok(next_frame)
+}
+
 /// Pull responder deltas into the segmenter and synthesize each completed segment.
 /// The sink can apply backpressure or cancel. No full reply waveform is accumulated.
 pub fn stream_reply(
@@ -75,29 +113,11 @@ pub fn stream_reply(
                 language: config.language,
                 seed: config.seed,
             };
-            let mut next_frame = 0;
-            engine
-                .synthesize(request, &|| ticket.is_cancelled(), &mut |event| {
-                    if ticket.is_cancelled() {
-                        return Err(TtsError::Cancelled);
-                    }
-                    let (generation, part) = match &event {
-                        TtsEvent::Pcm(chunk) => {
-                            if chunk.first_frame != next_frame || chunk.samples.is_empty() {
-                                return Err(TtsError::InvalidOutput("discontinuous PCM"));
-                            }
-                            next_frame += chunk.samples.len() as u64;
-                            frames += chunk.samples.len() as u64;
-                            (chunk.request, chunk.segment)
-                        }
-                        TtsEvent::Word(word) => (word.request, word.segment),
-                    };
-                    if generation != ticket.id() || part != segment.id {
-                        return Err(TtsError::InvalidOutput("stale generation or segment"));
-                    }
-                    sink(ReplyEvent::Generated(event))
-                })
-                .map_err(ReplyError::Synthesis)
+            frames += synthesize_segment(ticket, engine, request, |event| {
+                sink(ReplyEvent::Generated(event))
+            })
+            .map_err(ReplyError::Synthesis)?;
+            Ok(())
         };
     let mut sink_error = None;
     let response = responder.stream(ticket, committed_text, &mut |delta| {

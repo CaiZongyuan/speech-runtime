@@ -4,7 +4,9 @@ use speech_runtime::{
     SegmentId, SessionId, SpeechError,
     duplex::DuplexSession,
     responder::{MockResponder, Responder},
+    tts::{GeneratedWord, SAMPLE_RATE},
     turn::{Action, Evidence, POLICY_VERSION, Thresholds},
+    words::WordPlayback,
 };
 
 /// Synthetic 10 ms observations and fake sink. The policy and scheduler are the SDK's.
@@ -33,6 +35,7 @@ pub fn simulate(path: Option<&std::path::Path>) -> Result<()> {
         }
         actions += 1;
         let mut events = step.events;
+        let mut delivered = Vec::new();
         match step.action {
             Action::Respond { turn, .. } => {
                 let ticket = session.active().ok_or("missing reply")?.clone();
@@ -46,18 +49,36 @@ pub fn simulate(path: Option<&std::path::Path>) -> Result<()> {
                     return Err("missing response".into());
                 }
                 events.push(session.accept_token(id)?);
+                // The fake player has one ten-millisecond block per reply.
+                let mut words = WordPlayback::new(ticket);
+                for (index, text) in response.split_whitespace().enumerate() {
+                    delivered.extend(words.generated(&GeneratedWord {
+                        request: id,
+                        segment: SegmentId(1),
+                        index: index as u32,
+                        text: text.into(),
+                        start_s: (index * 120) as f64 / f64::from(SAMPLE_RATE),
+                        end_s: ((index + 1) * 120) as f64 / f64::from(SAMPLE_RATE),
+                    })?);
+                }
                 let block = session.queue_pcm(id, SegmentId(1), 240)?;
                 if turn.0 == 1 {
-                    pending = Some(block);
+                    pending = Some((block, words));
                 } else {
-                    events.push(session.report_render(block)?);
+                    let rendered = session.report_render(block)?;
+                    delivered.extend(words.observe(rendered)?);
+                    delivered.extend(words.finish());
+                    events.push(rendered);
                     events.extend(session.release(id)?);
                 }
             }
             Action::Interrupt => {
-                let receipt = pending.take().ok_or("no active audio to interrupt")?;
+                let (receipt, mut words) = pending.take().ok_or("no active audio to interrupt")?;
                 let id = receipt.request;
-                events.extend(session.confirm_cutoff(id, true)?);
+                if let Some(cutoff) = session.confirm_cutoff(id, true)? {
+                    delivered.extend(words.observe(cutoff)?);
+                    events.push(cutoff);
+                }
                 if session.accept_token(id) != Err(SpeechError::Stale)
                     || session.report_render(receipt) != Err(SpeechError::Stale)
                 {
@@ -68,7 +89,8 @@ pub fn simulate(path: Option<&std::path::Path>) -> Result<()> {
             _ => (),
         }
         print_json(
-            &json!({"synthetic":true,"policy":POLICY_VERSION,"at_ms":at_ms,"action":step.action,"request":step.request,"events":events}),
+            &json!({"synthetic":true,"policy":POLICY_VERSION,"at_ms":at_ms,"action":step.action,
+                "request":step.request,"events":events,"word_delivery":delivered}),
         )?;
     }
     if !session.is_idle() || actions != 6 {

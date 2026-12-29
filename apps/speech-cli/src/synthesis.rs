@@ -3,9 +3,9 @@ use clap::Args;
 use hound::{SampleFormat, WavSpec, WavWriter};
 use serde_json::json;
 use speech_runtime::tts::{
-    NeuTts, NeuTtsConfig, SAMPLE_RATE, Segmenter, TtsEngine, TtsError, TtsEvent, TtsRequest,
+    NeuTts, NeuTtsConfig, SAMPLE_RATE, Segmenter, TtsError, TtsEvent, TtsRequest,
 };
-use speech_runtime::{Policy, Scheduler, SessionId};
+use speech_runtime::{Policy, Scheduler, SessionId, reply::synthesize_segment};
 use std::{
     env,
     io::BufWriter,
@@ -249,7 +249,7 @@ pub fn run(args: Synthesize) -> Result<()> {
             }
             Ok(())
         };
-        let result = engine.synthesize(req, &|| ticket.is_cancelled(), &mut |e| {
+        let result = synthesize_segment(&ticket, &mut engine, req, |e| {
             receive(e).map_err(|e| {
                 sink_error = Some(e);
                 TtsError::Sink

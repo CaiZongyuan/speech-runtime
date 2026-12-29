@@ -4,7 +4,9 @@ use speech_runtime::{
     Event, Receipt, RequestId, SegmentId, SessionId, SpeechError, Ticket,
     audio::PlaybackCancellation,
     duplex::DuplexSession,
+    tts::GeneratedWord,
     turn::{Action, Evidence, Observation, POLICY_VERSION, Thresholds},
+    words::{WordDelivery, WordPlayback},
 };
 use std::{collections::VecDeque, sync::mpsc::SyncSender};
 
@@ -45,6 +47,7 @@ struct Output<S> {
     request: RequestId,
     sink: S,
     pending: VecDeque<Receipt>,
+    words: WordPlayback,
     awaiting_cutoff: bool,
 }
 
@@ -58,6 +61,7 @@ pub(super) struct Control<S = PlaybackCancellation> {
     trace: SyncSender<Value>,
     pub(super) turns: Option<SyncSender<(Observation, Action)>>,
     pub trace_failed: bool,
+    pub show_text: bool,
     at_ms: u64,
 }
 
@@ -71,6 +75,7 @@ impl<S: SinkControl> Control<S> {
             trace,
             turns: None,
             trace_failed: false,
+            show_text: false,
             at_ms: 0,
         })
     }
@@ -151,6 +156,10 @@ impl<S: SinkControl> Control<S> {
 
     fn events(&mut self, events: Vec<Event>) -> Result<()> {
         for event in events {
+            if let Some(out) = &mut self.output {
+                let updates = out.words.observe(event)?;
+                self.deliveries(updates);
+            }
             let cursor = match event {
                 Event::Cancelled(id) | Event::OutputFault(id) => self
                     .output
@@ -213,6 +222,7 @@ impl<S: SinkControl> Control<S> {
             request: ticket.id(),
             sink,
             pending: VecDeque::with_capacity(MAX_PENDING),
+            words: WordPlayback::new(ticket.clone()),
             awaiting_cutoff: false,
         });
     }
@@ -220,6 +230,36 @@ impl<S: SinkControl> Control<S> {
     pub fn token(&mut self, id: RequestId) -> Result<()> {
         self.session.accept_token(id)?;
         Ok(())
+    }
+
+    pub fn generated(&mut self, word: &GeneratedWord) -> std::result::Result<(), SpeechError> {
+        let output = self.output.as_mut().ok_or(SpeechError::Stale)?;
+        let updates = output.words.generated(word)?;
+        let mut event = json!({
+            "type":"generated_word", "at_ms":self.at_ms, "request":word.request,
+            "segment":word.segment, "index":word.index, "start_s":word.start_s, "end_s":word.end_s,
+        });
+        if self.show_text {
+            event["text"] = Value::String(word.text.clone());
+        }
+        self.log(event);
+        self.deliveries(updates);
+        Ok(())
+    }
+
+    fn deliveries(&mut self, updates: Vec<WordDelivery>) {
+        for word in updates {
+            let kind = if word.rendered_end_frame.is_some() {
+                "rendered_word"
+            } else {
+                "unconfirmed_word"
+            };
+            self.log(json!({
+                "type":kind, "at_ms":self.at_ms, "request":word.request,
+                "segment":word.segment, "index":word.index,
+                "estimated_end_frame_24k":word.rendered_end_frame,
+            }));
+        }
     }
 
     pub fn reserve(
@@ -246,6 +286,7 @@ impl<S: SinkControl> Control<S> {
         };
         let confirmed = output.awaiting_cutoff && output.sink.confirmed();
         let cursor = output.sink.cursor();
+        let mut updates = Vec::new();
         while let Some(next) = output.pending.front_mut() {
             let count = cursor
                 .saturating_sub(next.first_frame)
@@ -253,16 +294,18 @@ impl<S: SinkControl> Control<S> {
             if count == 0 {
                 break;
             }
-            self.session.report_render(Receipt {
+            let rendered = self.session.report_render(Receipt {
                 frames: count,
                 ..*next
             })?;
+            updates.extend(output.words.observe(rendered)?);
             next.first_frame += u64::from(count);
             next.frames -= count;
             if next.frames == 0 {
                 output.pending.pop_front();
             }
         }
+        self.deliveries(updates);
         if confirmed {
             self.cutoff(true)?;
         }
@@ -297,7 +340,9 @@ impl<S: SinkControl> Control<S> {
             self.stop()?;
         }
         self.cutoff(success && drained)?;
-        self.output = None;
+        if let Some(mut output) = self.output.take() {
+            self.deliveries(output.words.finish());
+        }
         if success && !drained {
             return Err("playback ended with outstanding render receipts".into());
         }

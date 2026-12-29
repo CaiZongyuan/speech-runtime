@@ -29,6 +29,9 @@ use std::{
 
 #[derive(Args)]
 pub struct Talk {
+    /// Include live recognition revisions and generated words in JSONL stdout.
+    #[arg(long)]
+    show_text: bool,
     /// Opt in to a new local file containing policy observations without PCM or text.
     #[arg(long)]
     turn_trace: Option<std::path::PathBuf>,
@@ -184,6 +187,11 @@ impl Capture {
                 .voice(at_ms, control.lock().unwrap().replying());
         }
         for event in self.recognition.try_iter() {
+            if args.show_text {
+                control.lock().unwrap().log(json!({
+                    "type":"recognition", "at_ms":at_ms, "update":event,
+                }));
+            }
             self.utterance.update(event);
         }
         let (evidence, eou, text) = self.utterance.observation();
@@ -222,6 +230,7 @@ pub fn run(args: Talk) -> Result<()> {
     let (trace, events) = sync_channel(128);
     let (ready, startup) = sync_channel(2);
     let mut control = Control::new(jobs, trace)?;
+    control.show_text = args.show_text;
     let recorder = args
         .turn_trace
         .as_deref()

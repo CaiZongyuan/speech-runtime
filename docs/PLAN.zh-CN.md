@@ -205,7 +205,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 - [ ] B0 最小实现：TinyASR EOU + 静音 fallback；固定 VAD 与状态机。动作 WAIT、PREFILL（B0 默认不启用）、COMMIT/RESPOND、PAUSE、RESUME、CANCEL/BARGE_IN、BACKCHANNEL，记录决策原因/版本/阈值。ASR 句子冻结不等于用户话轮已结束。
 - [ ] Capture/Turn/Response/Output 独立状态；turn & generation ID；取消 responder、TTS、播放队列，丢弃迟到 token/PCM，Fast path 和 Confirmation path 独立。对话历史尽可能基于实际已经播放的内容。
 - [x] 用离线 Mock 和可选 HTTP 流式接口测试 `Responder` 的增量文本、完成、错误、取消和过期事件。话轮策略与外部服务执行解耦。[控制器测试](LIVE.md#verify-without-devices-or-models) · [本地回环测试](VALIDATION.md#recognition-and-synthesis)
-- [ ] SDK 事件流提供转写、话轮状态、生成与送播的词、暂停、恢复和取消事件。用 CLI 验证离线级联，演示端可观察同一事件流。
+- [x] SDK 提供转写修订、话轮状态、生成与送播的词、暂停、恢复和取消事件。用 CLI 验证离线级联和合成打断场景。[逐词送播](LIVE.md#match-generated-words-to-playback) · [证据](VALIDATION.md)
 - [ ] Comparator：Euphon VAD-R 的双通道 20ms，DuplexTurn Nano 的 40ms 接口；验证实际 ONNX 文件、缓存、heads、输入采样率、语言、输出、状态更新和 license。浏览器 EOU demo 不代表双通道 barge/backchannel 全部验证。模型需持续上下文时不得随意停止；测试神经模型与 B0 的公平比较。
 
 验收时应能边说边听，受控 echo-only 场景中不会自行触发回复，简单附和或正常思考时不会误打断。确认打断后，旧代次的语音不能再次播放。覆盖用户接着说、暂停、重叠、取消竞态、设备错误、Responder 异常与断线。使用确定性 Mock 回放和真人测试，测量 false cutoff、endpoint wait、barge-in P/R、false interruptions、起声到暂停与停止、EOT 到首个可听回复、CPU/RSS 和 p50/p95。60 分钟内队列有界且无持续增长。

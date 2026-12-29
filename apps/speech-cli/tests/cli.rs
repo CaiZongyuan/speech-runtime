@@ -89,6 +89,20 @@ fn policy_replay_checks_every_tick_and_fails_on_a_changed_decision() {
     let path = file.to_str().unwrap();
     let run_result = run(&["duplex", "--trace", path]);
     assert!(run_result.status.success());
+    let lines = String::from_utf8(run_result.stdout).unwrap();
+    let events: Vec<serde_json::Value> = lines
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let words: Vec<_> = events
+        .iter()
+        .flat_map(|event| event["word_delivery"].as_array().unwrap())
+        .collect();
+    assert_eq!(words.len(), 4);
+    assert!(words[0]["rendered_end_frame"].is_null());
+    assert!(words[1]["rendered_end_frame"].is_null());
+    assert_eq!(words[2]["rendered_end_frame"], 120);
+    assert_eq!(words[3]["rendered_end_frame"], 240);
     let args = ["replay", "--trace", path, "--policy", "fixed-vad-eou-v1"];
     let report = success(&args);
     assert_eq!(report["steps"], 121);

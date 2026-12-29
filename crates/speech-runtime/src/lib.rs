@@ -4,6 +4,7 @@ pub mod reply;
 pub mod responder;
 mod scheduler;
 mod ticket;
+pub mod words;
 
 pub use scheduler::{Admission, Event, Policy, Receipt, Scheduler, SpeechError};
 pub use speech_asr as asr;

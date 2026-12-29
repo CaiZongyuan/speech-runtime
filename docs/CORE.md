@@ -13,6 +13,8 @@
 
 In duplex mode the playback owner also supplies the time-aligned signal actually sent to the device, including silence and gain changes, for echo cancellation. A cursor alone cannot reconstruct that signal. When render feedback is unavailable, delivery remains unknown. Offline synthesis can return a complete audio file without claiming any playback. [ADR 0004](adr/0004-drive-the-core-with-timestamped-pcm.md)
 
+Use `words::WordPlayback` with the generation ticket, word timings and accepted 24 kHz render receipts. Process the final submitted prefix before cutoff. Keep incomplete words out of confirmed dialogue history. [Word delivery and cancellation](LIVE.md#match-generated-words-to-playback)
+
 ## Execution and composition
 
 - **Portable core.** Explicit observations, time and current state produce deterministic actions. Keep clock reads, I/O and execution scheduling in the caller. The core can run synchronously in a WASM build.
