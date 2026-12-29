@@ -1,0 +1,15 @@
+{
+  "schema": "speech.bench.v1",
+  "evaluator": "speech.metrics.v1",
+  "kind": "asr",
+  "split": "dev",
+  "dataset": {
+    "path": "dataset.json",
+    "sha256": "180998b4ffa073fe093551d78cbcdbee07db40d7328d9aedf588010929c175f6"
+  },
+  "observations": {
+    "path": "asr.observations.jsonl",
+    "sha256": "86c65a42ea8e526693a7ed0a72c50e5fb09156d40a4de74daa0349cefe2bcfde"
+  },
+  "producer": null
+}

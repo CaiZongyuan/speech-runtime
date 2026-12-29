@@ -1,0 +1,9 @@
+{"schema":"speech.label.v1","id":"wait","value":{"language":"zh","category":"hesitation","target":{"type":"hold"}}}
+{"schema":"speech.label.v1","id":"cut","value":{"language":"en","category":"hesitation","target":{"type":"hold"}}}
+{"schema":"speech.label.v1","id":"end","value":{"language":"zh","category":"eot","target":{"type":"eot","end_ms":500}}}
+{"schema":"speech.label.v1","id":"early","value":{"language":"en","category":"eot","target":{"type":"eot","end_ms":500}}}
+{"schema":"speech.label.v1","id":"miss","value":{"language":"zh","category":"eot","target":{"type":"eot","end_ms":500}}}
+{"schema":"speech.label.v1","id":"barge","value":{"language":"en","category":"overlap","target":{"type":"interruption","onset_ms":100,"should_interrupt":true}}}
+{"schema":"speech.label.v1","id":"ignored","value":{"language":"zh","category":"overlap","target":{"type":"interruption","onset_ms":100,"should_interrupt":true}}}
+{"schema":"speech.label.v1","id":"resume","value":{"language":"zh","category":"backchannel","target":{"type":"interruption","onset_ms":100,"should_interrupt":false}}}
+{"schema":"speech.label.v1","id":"mistake","value":{"language":"en","category":"backchannel","target":{"type":"interruption","onset_ms":100,"should_interrupt":false}}}

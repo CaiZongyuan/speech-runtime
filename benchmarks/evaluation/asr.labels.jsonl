@@ -1,0 +1,3 @@
+{"schema":"speech.label.v1","id":"mix","value":{"language":"zh-en","category":"technical","target":{"type":"asr","reference":"写 Rust API","hotwords":["Rust","API","GPU","Swift"],"onset_ms":20,"end_ms":220,"audio_ms":250}}}
+{"schema":"speech.label.v1","id":"en","value":{"language":"en","category":"technical","target":{"type":"asr","reference":"Rusty tool","hotwords":["Rust","tool"],"onset_ms":20,"end_ms":220,"audio_ms":250}}}
+{"schema":"speech.label.v1","id":"zh","value":{"language":"zh","category":"short","target":{"type":"asr","reference":"你好","hotwords":["你好","再见"],"onset_ms":20,"end_ms":220,"audio_ms":250}}}
