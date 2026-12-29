@@ -1,0 +1,84 @@
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_speech"))
+        .args(args)
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .output()
+        .unwrap()
+}
+
+fn success(args: &[&str]) -> Value {
+    let result = run(args);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+fn temp_path(label: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("speech-{label}-{}.jsonl", std::process::id()))
+}
+
+#[test]
+fn public_cli_records_and_replays_the_same_cancellation_case() {
+    let file = temp_path("conformance");
+    let path = file.to_str().unwrap();
+    let args = ["conformance", "--trace", path];
+    let summary = success(&args);
+    assert_eq!(
+        summary,
+        json!({
+            "steps": 16,
+            "rendered_frames": 480,
+            "duplicate_receipts": 1,
+            "stale_rejections": 2,
+            "cancellations": 1,
+            "peak_waiting": 1,
+        })
+    );
+    assert!(
+        !run(&args).status.success(),
+        "trace output must not overwrite a prior run"
+    );
+    assert_eq!(success(&["replay", "--trace", path]), summary);
+    fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn replay_rejects_unknown_versions_loss_future_observations_and_divergence() {
+    let golden = include_str!("../../../benchmarks/fixtures/cancellation-v1.jsonl");
+    let file = temp_path("invalid");
+    let path = file.to_str().unwrap();
+    for bad in [
+        golden.replacen("scheduler.v1", "scheduler.v2", 1),
+        golden.lines().skip(1).collect::<Vec<_>>().join("\n"),
+        golden.replacen(r#""source_ns":0"#, r#""source_ns":1"#, 1),
+        golden.replacen(r#""available_ns":2000000"#, r#""available_ns":0"#, 1),
+        golden.replacen("cancelled", "released", 1),
+        golden.lines().take(15).collect::<Vec<_>>().join("\n"),
+        " ".repeat(65537),
+    ] {
+        fs::write(&file, bad).unwrap();
+        assert!(!run(&["replay", "--trace", path]).status.success());
+    }
+    fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn synthetic_manifest_can_be_verified_offline() {
+    let models = success(&["models", "list"]);
+    assert_eq!(models[0]["synthetic"], true);
+    let result = success(&["models", "verify", "--manifest", "models/manifest.toml"]);
+    assert_eq!(result["verified"][0], models[0]["id"]);
+    assert!(
+        !run(&["models", "verify", "--manifest", "missing.toml"])
+            .status
+            .success()
+    );
+}

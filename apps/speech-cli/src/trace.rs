@@ -152,71 +152,28 @@ impl Driver {
     }
 }
 
-/// Synthetic mono PCM at 24 kHz, one 10 ms block per queue operation.
+/// Expected actions are an independently versioned, synthetic fixture.
+/// Both the built-in case and user traces execute the public SDK on every row.
 pub fn conformance(output: Option<&Path>) -> Result<Summary> {
-    use Command::*;
-    let a = RequestId::new(1, 1);
-    let b = RequestId::new(1, 2);
-    let segment = SegmentId(1);
-    let submit = Submit {
-        session: a.session,
-        policy: Policy::Queue,
-    };
-    let pcm = |request| Pcm {
-        request,
-        segment,
-        frames: 240,
-    };
-    let render = |request| Render {
-        receipt: Receipt {
-            request,
-            segment,
-            first_frame: 0,
-            frames: 240,
-        },
-    };
-    // Source and availability differ for late engine output. Never sort by source time.
-    let steps = [
-        (0, 0, submit),
-        (0, 1, pcm(a)),
-        (1, 2, pcm(a)),
-        (10, 10, render(a)),
-        (11, 11, Cancel { request: a }),
-        (11, 11, Cancel { request: a }),
-        (
-            12,
-            12,
-            Cutoff {
-                request: a,
-                success: true,
-            },
-        ),
-        (13, 13, submit),
-        (9, 14, Token { request: a }),
-        (10, 14, pcm(a)),
-        (15, 15, Release { request: a }),
-        (16, 16, pcm(b)),
-        (26, 26, render(b)),
-        (26, 27, render(b)),
-        (28, 28, Release { request: b }),
-        (29, 29, End),
-    ];
-    let mut driver = Driver::new()?;
-    let mut jsonl = Vec::new();
-    for (source_ms, available_ms, command) in steps {
-        let row = driver.step(source_ms * 1_000_000, available_ms * 1_000_000, command)?;
-        serde_json::to_writer(&mut jsonl, &row)?;
-        jsonl.push(b'\n');
-    }
+    let expected = include_bytes!("../../../benchmarks/fixtures/cancellation-v1.jsonl");
+    let mut observed = Vec::new();
+    let summary = verify(&expected[..], &mut observed)?;
     if let Some(path) = output {
         let mut file = File::create_new(path)?;
-        file.write_all(&jsonl)?;
+        if let Err(error) = file.write_all(&observed) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(error.into());
+        }
     }
-    Ok(driver.summary)
+    Ok(summary)
 }
 
 pub fn replay(path: &Path) -> Result<Summary> {
-    let mut reader = BufReader::new(File::open(path)?);
+    verify(BufReader::new(File::open(path)?), std::io::sink())
+}
+
+fn verify(mut reader: impl BufRead, mut output: impl Write) -> Result<Summary> {
     let mut driver = Driver::new()?;
     let mut line = Vec::new();
     loop {
@@ -241,6 +198,8 @@ pub fn replay(path: &Path) -> Result<Summary> {
         if observed != recorded {
             return Err(format!("replay diverged at record {sequence}").into());
         }
+        serde_json::to_writer(&mut output, &observed)?;
+        output.write_all(b"\n")?;
     }
     if !driver.ended {
         return Err("missing end of trace".into());

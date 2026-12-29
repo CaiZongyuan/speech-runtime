@@ -1,11 +1,15 @@
 //! Platform-independent speech contracts. Hosts supply clocks and audio.
 #![no_std]
 
+extern crate alloc;
+
 mod audio;
 mod stream;
+mod transcript;
 
 pub use audio::{AudioFormat, AudioFrame, FrameError, FramePosition, Pcm, SampleFormat};
 pub use stream::{AudioFault, HostAudioStream, StreamError, StreamState, SuspendReason};
+pub use transcript::{Draft, RevisionError, Submission, Transcript, TranscriptUpdate};
 
 macro_rules! id {
     ($name:ident) => {

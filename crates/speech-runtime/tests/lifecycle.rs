@@ -50,7 +50,7 @@ fn cancel_at_the_output_queue_before_a_delayed_engine_returns() {
         model.release(a).unwrap(),
         [Event::Released(a), Event::Started(next)]
     );
-    waiter.join().unwrap();
+    waiter.join().unwrap().unwrap();
     let block = model.queue_pcm(next, SEGMENT, 240).unwrap();
     assert_eq!(block.first_frame, 0);
     assert_eq!(model.report_render(block), Ok(Event::Rendered(block)));
@@ -59,6 +59,18 @@ fn cancel_at_the_output_queue_before_a_delayed_engine_returns() {
         Ok(Event::DuplicateReceipt(block))
     );
     assert_eq!(model.release(next).unwrap(), [Event::Released(next)]);
+}
+
+#[test]
+fn dropping_the_scheduler_wakes_waiters_without_claiming_an_engine_return() {
+    let mut model = serial();
+    let active = model.submit(X, Policy::Queue).unwrap().ticket;
+    let pending = model.submit(Y, Policy::Queue).unwrap().ticket;
+    drop(model);
+    assert!(active.is_cancelled());
+    assert_eq!(active.wait_released(), Err(SpeechError::SchedulerClosed));
+    assert!(pending.is_cancelled());
+    assert_eq!(pending.wait_released(), Ok(()));
 }
 
 #[test]

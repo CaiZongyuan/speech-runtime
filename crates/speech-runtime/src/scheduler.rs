@@ -68,6 +68,7 @@ pub enum SpeechError {
     InvalidState,
     InvalidRange,
     Backpressure,
+    SchedulerClosed,
 }
 
 impl fmt::Display for SpeechError {
@@ -80,6 +81,7 @@ impl fmt::Display for SpeechError {
             Self::InvalidState => "operation is invalid for this generation",
             Self::InvalidRange => "invalid or discontinuous output range",
             Self::Backpressure => "too many unconfirmed output blocks",
+            Self::SchedulerClosed => "scheduler closed before engine release was confirmed",
         };
         f.write_str(message)
     }
@@ -383,5 +385,18 @@ impl Scheduler {
             events.push(Event::Started(next.ticket.id()));
         }
         Ok(events)
+    }
+}
+
+impl Drop for Scheduler {
+    fn drop(&mut self) {
+        for job in &self.jobs {
+            job.ticket.invalidate();
+            match job.state {
+                EngineState::Queued => job.ticket.release(),
+                EngineState::Running => job.ticket.abandon(),
+                EngineState::Released => (),
+            }
+        }
     }
 }

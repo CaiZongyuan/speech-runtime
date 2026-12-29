@@ -10,10 +10,16 @@ publish.workspace = true
 name = "speech"
 path = "src/main.rs"
 
+[features]
+native = ["speech-runtime/native"]
+
 [dependencies]
 speech-runtime = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+speech-models = { workspace = true, features = ["manifest"] }
 
 [lints]
 workspace = true
