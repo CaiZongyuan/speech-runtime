@@ -13,6 +13,7 @@ use tempfile::NamedTempFile;
 use crate::AudioError;
 
 pub(crate) const RATE: u32 = 16_000;
+pub(crate) const TEN_MS: usize = RATE as usize / 100;
 pub(crate) const MAX_RATE: u32 = 192_000;
 pub(crate) const BLOCK: usize = 512;
 
@@ -118,26 +119,11 @@ pub(crate) fn downmix(
     Ok(())
 }
 
-/// Keep one filter across all blocks. SincFixedOut requests its lookahead in
-/// the first read. Pad the last read and emit exactly the requested duration.
-pub(crate) fn convert(
+pub(crate) fn resampler(
     input_rate: u32,
-    mut input_frames: u64,
     output_rate: u32,
-    mut output_frames: u64,
-    mut read: impl FnMut(&mut [f32]) -> Result<(), AudioError>,
-    mut write: impl FnMut(&[f32]) -> Result<(), AudioError>,
-) -> Result<(), AudioError> {
-    let mut output = [0.0; BLOCK];
-    if input_rate == output_rate {
-        while output_frames > 0 {
-            let len = output_frames.min(BLOCK as u64) as usize;
-            read(&mut output[..len])?;
-            write(&output[..len])?;
-            output_frames -= len as u64;
-        }
-        return Ok(());
-    }
+    block: usize,
+) -> Result<SincFixedOut<f32>, AudioError> {
     let params = SincInterpolationParameters {
         sinc_len: 128,
         f_cutoff: 0.92,
@@ -146,7 +132,30 @@ pub(crate) fn convert(
         window: WindowFunction::BlackmanHarris2,
     };
     let ratio = f64::from(output_rate) / f64::from(input_rate);
-    let mut resampler = SincFixedOut::<f32>::new(ratio, 1.0, params, BLOCK, 1)?;
+    Ok(SincFixedOut::new(ratio, 1.0, params, block, 1)?)
+}
+
+/// Keep one filter across all blocks. SincFixedOut requests its lookahead in
+/// the first read. Pad the last read and emit exactly the requested duration.
+pub(crate) fn convert<const N: usize>(
+    input_rate: u32,
+    mut input_frames: u64,
+    output_rate: u32,
+    mut output_frames: u64,
+    mut read: impl FnMut(&mut [f32]) -> Result<(), AudioError>,
+    mut write: impl FnMut(&[f32]) -> Result<(), AudioError>,
+) -> Result<(), AudioError> {
+    let mut output = [0.0; N];
+    if input_rate == output_rate {
+        while output_frames > 0 {
+            let len = output_frames.min(N as u64) as usize;
+            read(&mut output[..len])?;
+            write(&output[..len])?;
+            output_frames -= len as u64;
+        }
+        return Ok(());
+    }
+    let mut resampler = resampler(input_rate, output_rate, N)?;
     let mut input = vec![0.0; resampler.input_frames_max()];
     while output_frames > 0 {
         let needed = resampler.input_frames_next();
@@ -155,7 +164,11 @@ pub(crate) fn convert(
         input_frames -= len as u64;
         input[len..needed].fill(0.0);
         resampler.process_into_buffer(&[&input[..needed]], &mut [&mut output[..]], None)?;
-        let produced = output_frames.min(BLOCK as u64) as usize;
+        let produced = output_frames.min(N as u64) as usize;
+        // A band-limited step can overshoot even for normalized input.
+        for sample in &mut output[..produced] {
+            *sample = sample.clamp(-1.0, 1.0);
+        }
         write(&output[..produced])?;
         output_frames -= produced as u64;
     }
@@ -180,7 +193,7 @@ mod tests {
         let target = (frames * u64::from(output)).div_ceil(u64::from(rate));
         let mut remaining = source;
         let mut result = Vec::new();
-        convert(
+        convert::<BLOCK>(
             rate,
             frames,
             output,

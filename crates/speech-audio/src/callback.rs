@@ -6,7 +6,8 @@ use cpal::{InputStreamTimestamp, OutputStreamTimestamp, Sample, StreamInstant};
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::Serialize;
 
-use crate::AudioError;
+use crate::reference::Tap;
+use crate::{AudioError, PlaybackCancellation};
 
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -32,6 +33,12 @@ pub struct StreamStats {
     pub underruns: u64,
     pub underrun_frames: u64,
     pub first_underrun_frame: Option<u64>,
+    /// The output owner invalidated this stream before completion.
+    pub cancelled: bool,
+    /// Device frames queued at the time the callback retired the stream.
+    pub discarded_frames: u64,
+    /// First fully silenced callback after cancellation, if playback started.
+    pub cutoff: Option<Timestamp>,
     pub first: Timestamp,
     pub last: Timestamp,
     pub clock_discontinuities: u64,
@@ -49,6 +56,7 @@ pub(crate) struct Callback {
     remaining: u64,
     origin: Instant,
     stats: StreamStats,
+    output_frames: u64,
     drain_until: Option<u64>,
     result: Producer<Result<StreamStats, AudioError>>,
 }
@@ -78,6 +86,7 @@ pub(crate) fn stream_state(
             queue_capacity_frames: queue_frames,
             ..StreamStats::default()
         },
+        output_frames: 0,
         drain_until: None,
         result,
     };
@@ -126,6 +135,61 @@ impl Callback {
         }
     }
 
+    pub(crate) fn render_stream<T: Sample>(
+        &mut self,
+        queue: &mut Consumer<T>,
+        data: &mut [T],
+        timestamp: OutputStreamTimestamp,
+        control: &PlaybackCancellation,
+        tap: Option<&mut Tap<T>>,
+    ) {
+        if self.remaining == 0 && self.drain_until.is_none() {
+            data.fill(T::EQUILIBRIUM);
+            return;
+        }
+        let frames = (data.len() / self.channels) as u64;
+        let start = Instant::now();
+        if control.is_cancelled() {
+            data.fill(T::EQUILIBRIUM);
+            if let Some(tap) = tap {
+                tap.submit(data, start, timestamp, false);
+            }
+            // Retire this generation's entire ring in constant time. The
+            // producer owns its storage through stream teardown. No later
+            // callback can read it, even if a final enqueue was in flight.
+            self.remaining = 0;
+            self.drain_until = None;
+            self.stats.cancelled = true;
+            self.stats.discarded_frames = (queue.slots() / self.channels) as u64;
+            self.stats.cutoff = Some(Timestamp {
+                first_frame: self.output_frames,
+                ..self.timestamp(start, timestamp.playback, timestamp.callback, frames)
+            });
+            control.confirm(self.stats.audio_frames);
+            self.stats.max_callback_ns = self
+                .stats
+                .max_callback_ns
+                .max(start.elapsed().as_nanos() as u64);
+            let _ = self.result.push(Ok(self.stats));
+            return;
+        }
+        self.output_frames += frames;
+        self.remaining = control.total_frames() - self.stats.audio_frames;
+        self.render(queue, data, timestamp);
+        if let Some(tap) = tap {
+            tap.submit(
+                data,
+                start,
+                timestamp,
+                self.stats.clock_discontinuities != 0,
+            );
+            self.stats.max_callback_ns = self
+                .stats
+                .max_callback_ns
+                .max(start.elapsed().as_nanos() as u64);
+        }
+    }
+
     pub(crate) fn render<T: Sample>(
         &mut self,
         queue: &mut Consumer<T>,
@@ -159,19 +223,39 @@ impl Callback {
         self.stats.audio_frames += copied;
         let span = if self.remaining == 0 { copied } else { frames };
         self.observe(start, timestamp.playback, timestamp.callback, span, queued);
-        if self.remaining == 0 {
+        // Streaming producers can announce EOF after the last data callback.
+        // Keep the latest predicted end even while the final length is unknown.
+        if copied > 0 {
             self.drain_until = Some(
                 self.stats
                     .last
                     .device_ns
                     .saturating_add(frame_ns(copied, self.rate)),
             );
-        } else if copied < frames {
+        }
+        if self.remaining > 0 && copied < frames {
             self.stats.underruns += 1;
             self.stats.underrun_frames += frames - copied;
             self.stats
                 .first_underrun_frame
                 .get_or_insert(self.stats.last.first_frame + copied);
+        }
+    }
+
+    fn timestamp(
+        &self,
+        start: Instant,
+        device: StreamInstant,
+        callback: StreamInstant,
+        frames: u64,
+    ) -> Timestamp {
+        let last = self.stats.last;
+        Timestamp {
+            first_frame: last.first_frame + last.frames,
+            frames,
+            device_ns: device.as_nanos() as u64,
+            callback_ns: callback.as_nanos() as u64,
+            host_ns: start.duration_since(self.origin).as_nanos() as u64,
         }
     }
 
@@ -183,15 +267,9 @@ impl Callback {
         frames: u64,
         queued: usize,
     ) {
+        let stamp = self.timestamp(start, device, callback, frames);
         let stats = &mut self.stats;
         let last = stats.last;
-        let stamp = Timestamp {
-            first_frame: last.first_frame + last.frames,
-            frames,
-            device_ns: device.as_nanos() as u64,
-            callback_ns: callback.as_nanos() as u64,
-            host_ns: start.duration_since(self.origin).as_nanos() as u64,
-        };
         if stats.callbacks == 0 {
             stats.first = stamp;
         } else {
@@ -216,7 +294,7 @@ impl Callback {
 }
 
 impl Monitor {
-    fn poll(&mut self) -> Result<(), AudioError> {
+    pub(crate) fn poll(&mut self) -> Result<(), AudioError> {
         if let Ok(error) = self.errors.pop() {
             return Err(AudioError::Stream(error));
         }
@@ -243,8 +321,12 @@ impl Monitor {
         }
     }
 
+    pub(crate) fn wait_completed(&mut self) -> Result<StreamStats, AudioError> {
+        self.wait_for(|monitor| monitor.completed)
+    }
+
     pub(crate) fn finish(mut self, stream: cpal::Stream) -> Result<StreamStats, AudioError> {
-        let stats = self.wait_for(|monitor| monitor.completed)?;
+        let stats = self.wait_completed()?;
         drop(stream);
         self.poll()?;
         Ok(stats)
@@ -372,7 +454,13 @@ mod tests {
             capture.capture(&mut tx, &block, input(i * 10));
         }
         crate::wav::save(&path, |writer| {
-            crate::record_queue(config, 4800, 1600, rx, &mut input_monitor, writer)
+            crate::capture_queue(config, 4800, 1600, rx, &mut input_monitor, |mono| {
+                assert_eq!(mono.len(), 160);
+                for &sample in mono {
+                    writer.write_sample(i16::from_sample(sample))?;
+                }
+                Ok(())
+            })
         })
         .unwrap();
         assert_eq!(input_monitor.completed.unwrap().audio_frames, 4800);
