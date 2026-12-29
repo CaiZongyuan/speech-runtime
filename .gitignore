@@ -1,3 +1,7 @@
+# Local source references and parallel Git worktrees
+/.references/
+/.worktrees/
+
 # Rust / build output
 /target/
 **/target/

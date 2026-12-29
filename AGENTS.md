@@ -2,6 +2,10 @@
 
 Read [docs/PLAN.md](docs/PLAN.md) (canonical) and [docs/PLAN.zh-CN.md](docs/PLAN.zh-CN.md). The current repository is a pre-implementation specification, not a working speech runtime. Track work in [roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1).
 
+**The product is the embeddable Rust speech runtime and SDK.** Verify each runtime capability through the public API, headless tests and the CLI before relying on a demo. Desktop and Web are optional development, testing and demonstration hosts. Keep UI dependencies, shortcuts, storage and presentation in the hosts. Core builds, tests and benchmarks must run independently of both UIs. [Runtime boundary](docs/adr/0003-runtime-and-reference-hosts.md)
+
+Follow the [Core SDK contract](docs/CORE.md) for host PCM, managed devices, model ownership, engine traits and Live/Offline/Replay behavior. Keep synchronous policy logic independent of executors. Run the shared cancellation case through Rust and the CLI in M0, then a minimal C consumer in M1.
+
 ## Execution order
 
 1. [Core/audio foundation #7](https://github.com/CaiZongyuan/speech-runtime/issues/7) and initial [trace/benchmark contracts #5](https://github.com/CaiZongyuan/speech-runtime/issues/5).
@@ -11,6 +15,7 @@ Read [docs/PLAN.md](docs/PLAN.md) (canonical) and [docs/PLAN.zh-CN.md](docs/PLAN
 
 ## Rules
 
+- Use [huacnlee/cargo for local Rust development](docs/PLAN.md#local-development). Keep pinned upstream source references in `.references/` and parallel Git worktrees in `.worktrees/` under the main checkout. Both are local. Resolve build dependencies from versioned manifests.
 - Keep the Rust core WASM-compatible, engine-agnostic, streaming-first and local-first. Native and browser audio backends are replaceable.
 - Audio callback is a realtime boundary: no blocking, heavy compute or unbounded memory. Explicit backpressure and errors; timestamp capture and actual render.
 - Preserve ASR provisional vs stable text and explicit replacements; never silently rewrite already submitted user text. Use turn/generation IDs, cancel and reject stale tokens/PCM.

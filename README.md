@@ -4,11 +4,13 @@
 
 **Lightweight, cross-platform, local-first streaming speech infrastructure in Rust.**
 
-Speech Runtime aims to make low-latency speech recognition, speech synthesis and full-duplex interaction reusable across desktop applications, mobile apps, browsers and agent runtimes. It will pair replaceable speech engines with a measurable, deterministic interaction layer and an offline Heuristic Learning research loop.
+The product is an **embeddable Rust speech runtime and SDK**. Applications will be able to use streaming recognition, synthesis and full-duplex interaction independently. The runtime will combine replaceable engines with deterministic interaction policies and reproducible benchmarks.
 
-> **Status: planning / pre-implementation.** The repository currently contains the development specification and issues, not a working engine. No performance results or platform support are claimed until measured.
+> **Core v0.1 design accepted.** Implementation, hardware measurements and platform validation are pending. [First M0 case](docs/CORE.md#first-conformance-case)
 
 ## First targets
+
+The first integration target is a headless Rust caller that can stream audio, consume ordered events and cancel work reliably. The CLI will exercise the same public API. Desktop and Web are development, testing and demo hosts. Core acceptance uses SDK tests, replay, CLI traces and real device measurements. The first reference machine runs Windows 11 with CPU inference and WASAPI. [Runtime boundary](docs/PLAN.md#runtime-and-hosts)
 
 - **Streaming dictation** — live provisional text, second-pass revisions, context/hotwords, conservative text cleanup and user-controlled output.
 - **Streaming TTS** — low-latency PCM playback, word timing, safe cancellation, and an explicit Chinese–English pronunciation evaluation.
@@ -38,8 +40,10 @@ Initial engine candidates: [TinyASR](https://github.com/dkaraush/tinyasr), [NeuT
 
 ## Development plan
 
+- [Core SDK contract and first conformance case](docs/CORE.md)
 - [Full engineering plan (English)](docs/PLAN.md)
 - [完整开发计划（简体中文）](docs/PLAN.zh-CN.md)
+- [Parallel work and acceptance criteria](docs/PLAN.md#5-delivery-plan) · [Local Cargo and worktree setup](docs/PLAN.md#local-development) · [Glossary](GLOSSARY.md)
 - [Master roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1)
 
 | Issue | Work package |
@@ -60,4 +64,6 @@ Inspired by [Beating Neural Nets with Code](https://trinkle23897.github.io/beati
 
 ## Scope and licenses
 
-No new model training, complete agent product, or guaranteed full platform parity in v0.1. Raw audio and private transcripts stay local by default; use opt-in recording for research. Project license selection is pending owner approval. Upstream code, model weights, voices and datasets retain their own terms; TinyASR's GPL and NeuTTS's conditional license must be reviewed before distribution. No model weights are bundled.
+v0.1 integrates existing engines and measures capabilities per platform. Model training and a complete agent product are outside its scope. Raw audio and private transcripts stay local by default. Research recording requires consent.
+
+Speech Runtime’s own code and documentation are [MIT licensed](LICENSE). Third-party code, weights, voices and datasets retain their own terms. Review each combination before distribution. Model downloads are opt-in.
