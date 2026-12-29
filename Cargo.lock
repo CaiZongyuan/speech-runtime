@@ -87,11 +87,15 @@ dependencies = [
 [[package]]
 name = "speech-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "speech-runtime"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "speech-core",
 ]
 

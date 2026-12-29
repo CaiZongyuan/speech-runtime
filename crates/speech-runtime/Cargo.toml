@@ -6,8 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+serde = ["dep:serde", "speech-core/serde"]
+
 [dependencies]
 speech-core.workspace = true
+serde = { workspace = true, optional = true }
 
 [lints]
 workspace = true

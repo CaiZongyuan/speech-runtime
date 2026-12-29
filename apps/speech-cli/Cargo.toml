@@ -11,7 +11,7 @@ name = "speech"
 path = "src/main.rs"
 
 [dependencies]
-speech-runtime.workspace = true
+speech-runtime = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 
