@@ -1,0 +1,33 @@
+[package]
+name = "speech-asr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+tinyasr = ["dep:libloading", "dep:serde_json", "dep:sha2", "dep:toml", "speech-models/manifest"]
+
+[dependencies]
+speech-core = { workspace = true, features = ["serde"] }
+speech-models.workspace = true
+serde.workspace = true
+thiserror = "=2.0.27"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+libloading = { version = "=0.9.1", optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { version = "=0.11.3", optional = true }
+toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"], optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+# Unsafe code is confined to the private TinyASR C boundary.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
