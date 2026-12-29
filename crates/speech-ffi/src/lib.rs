@@ -1,4 +1,6 @@
-//! Experimental host PCM probe. The C contract lives in include/speech_pcm.h.
+//! Experimental C contracts in include/speech_pcm.h and include/speech_scheduler.h.
+
+mod scheduler;
 
 use speech_runtime::{
     AudioFault, AudioFrame, ClockId, FramePosition, HostAudioStream, Pcm, StreamError, StreamState,
@@ -27,6 +29,17 @@ pub enum Status {
     OverlappingFrames = 11,
     NonMonotonicTimestamp = 12,
     Panic = 13,
+    Empty = 14,
+    Done = 15,
+    InvalidCapacity = 16,
+    IdExhausted = 17,
+    Busy = 18,
+    InUse = 19,
+    Stale = 20,
+    InvalidState = 21,
+    InvalidRange = 22,
+    Backpressure = 23,
+    SchedulerClosed = 24,
 }
 
 impl From<StreamError> for Status {
@@ -55,17 +68,8 @@ pub struct Frame {
     pub discontinuity: u16,
 }
 
-// Safety: a non-null, aligned pointer must grant exclusive access to one
-// initialized value for the duration of this synchronous call.
-unsafe fn call<T: RefUnwindSafe>(
-    target: *mut T,
-    operation: impl FnOnce(&mut T) -> Result<(), Status> + UnwindSafe,
-) -> Status {
-    if target.is_null() || !target.is_aligned() {
-        return Status::InvalidArgument;
-    }
-    // SAFETY: the caller grants exclusive access and we checked null/alignment.
-    match catch_unwind(|| operation(unsafe { &mut *target })) {
+fn guard(operation: impl FnOnce() -> Result<(), Status> + UnwindSafe) -> Status {
+    match catch_unwind(operation) {
         Ok(Ok(())) => Status::Ok,
         Ok(Err(status)) => status,
         Err(payload) => {
@@ -74,6 +78,26 @@ unsafe fn call<T: RefUnwindSafe>(
             Status::Panic
         }
     }
+}
+
+fn check_pointer<T>(target: *const T) -> Result<(), Status> {
+    if target.is_null() || !target.is_aligned() {
+        return Err(Status::InvalidArgument);
+    }
+    Ok(())
+}
+
+// Safety: a non-null, aligned pointer must grant exclusive access to one
+// initialized value for the duration of this synchronous call.
+unsafe fn call<T: RefUnwindSafe>(
+    target: *mut T,
+    operation: impl FnOnce(&mut T) -> Result<(), Status> + UnwindSafe,
+) -> Status {
+    guard(|| {
+        check_pointer(target)?;
+        // SAFETY: the caller grants exclusive access and we checked null/alignment.
+        operation(unsafe { &mut *target })
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -108,8 +132,15 @@ pub unsafe extern "C" fn speech_pcm_v1_create(
 /// of the handle must have stopped before release.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn speech_pcm_v1_release(slot: *mut *mut HostAudioStream) -> Status {
-    let release = |slot: &mut *mut HostAudioStream| {
+    // SAFETY: the caller returns exclusive ownership of the stream.
+    unsafe { release_handle(slot) }
+}
+
+// Safety: the slot is exclusively borrowed and owns its live Box, if present.
+unsafe fn release_handle<T: RefUnwindSafe>(slot: *mut *mut T) -> Status {
+    let release = |slot: &mut *mut T| {
         if !slot.is_null() {
+            check_pointer(*slot)?;
             let handle = mem::replace(slot, ptr::null_mut());
             // SAFETY: create transferred this Box to the host, which returns it once.
             drop(unsafe { Box::from_raw(handle) });
