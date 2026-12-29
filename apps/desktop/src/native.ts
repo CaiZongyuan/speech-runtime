@@ -6,9 +6,11 @@ import { parseTrace, requestId, sendRequest, type Observation } from "./trace"
 
 const fault = z.enum([
   "asr_model", "tts_model", "device", "dictionary", "text", "language", "busy", "overrun",
-  "trace_limit", "pressure", "asr", "tts", "worker", "stale", "bridge",
+  "trace_limit", "pressure", "asr", "tts", "worker", "stale", "bridge", "shortcut",
 ])
 type Fault = z.infer<typeof fault>
+export const shortcutKeys = ["F6", "F7", "F8", "F9"] as const
+const shortcutStatus = z.enum(["ready", "preparing", "listening", "finishing", "inserted", "cancelled", "protected"])
 const device = z.object({ name: z.string().max(1024), input: z.boolean(), output: z.boolean() })
 const update = z.object({
   job: z.int(),
@@ -20,12 +22,15 @@ const update = z.object({
   stopped: z.boolean().optional(),
   devices: z.array(device).max(256).optional(),
   fault: fault.optional(),
+  shortcut: shortcutStatus.optional(),
+  draft: z.string().min(1).max(65536).optional(),
 })
 const ack = z.object({ job: z.int() })
 const response = z.union([z.object({ error: fault }), z.object({ result: z.unknown() })])
-type Task = "capture" | "speak" | "devices"
-type Operation = { job: number; type: Task; stopping: boolean; listening: boolean }
+type Task = "capture" | "speak" | "devices" | "shortcut"
+type Operation = { job: number; type: Task; stopping: boolean; listening: boolean; shortcut?: z.infer<typeof shortcutStatus> }
 type Options = {
+  key: typeof shortcutKeys[number]
   input: number | null
   output: number | null
   language: "zh" | "en"
@@ -50,8 +55,9 @@ function cancel(job: number) {
 }
 
 export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
+  const shortcutAvailable = !!document.querySelector('meta[name="speech-push-to-talk"][content="1"]')
   const [options, setOptions] = useState<Options>({
-    input: null, output: null, language: "zh", clean: true, dictionary: "", project: "",
+    input: null, output: null, language: "zh", clean: true, dictionary: "", project: "", key: "F8",
   })
   const [devices, setDevices] = useState<z.infer<typeof device>[]>([])
   const [operation, setOperation] = useState<Operation>()
@@ -59,6 +65,7 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
   const [levels, setLevels] = useState<{ id: number; value: number }[]>([])
   const [submitted, setSubmitted] = useState<number>()
   const [stopped, setStopped] = useState(false)
+  const [shortcutDraft, setShortcutDraft] = useState<string>()
   const active = useRef<number | null>(null)
 
   useEffect(() => {
@@ -97,6 +104,7 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
 
   async function run(type: Task, text?: string) {
     if (active.current !== null) return
+    if (type === "shortcut" && (shortcutDraft || !shortcutAvailable)) return
     const job = requestId()
     active.current = job
     setOperation({ type, job, stopping: false, listening: false })
@@ -114,16 +122,23 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
     let listening = false
     let peakId = 0
     try {
-      const action = type === "capture"
-        ? { type, language: recognition, clean: options.clean, device: options.input, terms: terms() }
-        : type === "speak"
-          ? { type, language: options.language, device: options.output, text, terms: terms() }
-          : { type }
+      let action: object = { type }
+      if (type === "shortcut" || type === "capture") {
+        const mode = type === "shortcut" ? { key: options.key } : { clean: options.clean }
+        action = { type, language: recognition, device: options.input, terms: terms(), ...mode }
+      } else if (type === "speak") {
+        action = { type, language: options.language, device: options.output, text, terms: terms() }
+      }
       if (ack.parse(await call(action, job)).job !== job) throw "bridge"
       while (active.current === job) {
         const batch = update.parse(await call({ type: "poll", job }))
         if (active.current !== job) return
         if (batch.job !== job) throw "stale"
+        if (type === "shortcut") {
+          setOperation((current) => current?.job === job && current.shortcut !== batch.shortcut
+            ? { ...current, shortcut: batch.shortcut } : current)
+          if (batch.done && batch.draft) setShortcutDraft(batch.draft)
+        }
         if (type === "capture") {
           const rows = batch.jsonl ? parseTrace(batch.jsonl, previous) : []
           if (rows.some((row) => !("type" in row) || row.language !== recognition)) throw "bridge"
@@ -183,5 +198,8 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
     }
   }
 
-  return { options, setOptions, devices, operation, error, levels, submitted, stopped, run, stop, clean }
+  return {
+    options, setOptions, devices, operation, error, levels, submitted, stopped, run, stop, clean,
+    shortcutAvailable, shortcutDraft, clearShortcutDraft: () => setShortcutDraft(undefined),
+  }
 }

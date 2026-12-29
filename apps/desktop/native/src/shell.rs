@@ -11,12 +11,27 @@ use std::{cell::RefCell, rc::Rc};
 const ORIGIN: &str = "app-assets://app/";
 const APP_ID: &str = "dev.speech-runtime.desktop";
 
+fn index() -> &'static [u8] {
+    #[cfg(feature = "push-to-talk")]
+    {
+        static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        PAGE.get_or_init(|| {
+            include_str!("../../dist/index.html").replacen(
+                "<head>",
+                r#"<head><meta name="speech-push-to-talk" content="1">"#,
+                1,
+            )
+        })
+        .as_bytes()
+    }
+    #[cfg(not(feature = "push-to-talk"))]
+    include_bytes!("../../dist/index.html")
+}
+
 fn resource(url: &str) -> Option<(&'static str, &'static [u8])> {
     let path = url.strip_prefix(ORIGIN)?.split(['?', '#']).next()?;
     match path {
-        "" | "index.html" | "developer/events" | "settings" => {
-            Some(("text/html", include_bytes!("../../dist/index.html")))
-        }
+        "" | "index.html" | "developer/events" | "settings" => Some(("text/html", index())),
         "app.js" => Some(("text/javascript", include_bytes!("../../dist/app.js"))),
         "index.css" => Some(("text/css", include_bytes!("../../dist/index.css"))),
         "inter-latin-wght-normal.woff2" => Some((
@@ -118,6 +133,10 @@ mod tests {
     fn bundled_entry_points_and_restricted_assets() {
         let (_, home) = resource(ORIGIN).unwrap();
         let html = std::str::from_utf8(home).unwrap();
+        assert_eq!(
+            html.contains("speech-push-to-talk"),
+            cfg!(feature = "push-to-talk")
+        );
         for route in ["developer/events?from=reload#event", "settings"] {
             assert_eq!(resource(&format!("{ORIGIN}{route}")).unwrap().1, home);
         }
