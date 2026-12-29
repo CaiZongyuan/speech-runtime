@@ -1,0 +1,72 @@
+# Streaming TTS and the NeuTTS Mini 1 baseline
+
+[Issue #6](https://github.com/CaiZongyuan/speech-runtime/issues/6) · [SDK lifecycle](CORE.md#request-lifecycle) · [Listening cases](../benchmarks/tts/listening-v1.tsv)
+
+`speech-tts` supplies a portable text segmenter and a synchronous `TtsEngine` interface. Its optional `neutts` feature loads a native library on a worker. The caller supplies the clock, a cancellation predicate, admission policy, bounded output storage and render receipts. The crate opens no audio devices.
+
+## Reproduce the headless checks
+
+Run from the workspace root using the [local Rust setup](PLAN.md#local-development).
+
+```sh
+cargo test --locked -p speech-tts
+cargo test --locked -p speech-tts --features neutts
+cargo clippy --locked -p speech-tts --all-targets --all-features -- -D warnings
+cargo build --locked -p speech-tts --target wasm32-unknown-unknown
+```
+
+The default checks use an [external Rust engine](../crates/speech-tts/tests/external_engine.rs), a virtual clock and every two-part token split in the [segmentation fixtures](../crates/speech-tts/tests/segment.rs). With `neutts` on desktop, the [ABI test](../crates/speech-tts/tests/native.rs) builds a temporary [C mock](../crates/speech-tts/tests/mock.c) using Visual Studio C tools on MSVC or `cc` on Linux and macOS. It checks telemetry, ownership on failed opens, callback lifetime, errors, panic containment, late data, truncation and cleanup. The WASM build contains the portable interfaces only.
+
+## Drive a generation
+
+1. Create one `Segmenter` per request. Feed append-only UTF-8 deltas with `push(delta, now_ms)`. A rejected delta leaves the buffer and clock intact. Split deltas larger than 64 KiB at UTF-8 boundaries. Discard late deltas when their ticket is cancelled.
+2. Pass an empty delta on a timer. The default policy flushes after 500 ms from the oldest pending input. `Segmenter::new(max_chars, max_wait_ms)` configures the limits. The default length is 96 Unicode scalars and the largest configurable value is 600. A length split prefers whitespace or the start of a code span. Hard limits can split a long identifier or an open code block. The delimiter state survives the split.
+3. The segmenter trims edge whitespace and retains punctuation and backticks. It protects matching backtick runs, including fenced blocks. ASCII periods, commas and colons use one character of lookahead for abbreviations, initials, identifiers, decimals, grouped numbers and times. These are heuristics. A sentence ending in an abbreviation can stay joined to the next one. Call `finish()` once at end of input to collect the tail.
+4. Pass complete segments to `synthesize` serially, keeping one `RequestId` and using each `Segment.id`. The [local consumer](../crates/speech-tts/tests/local_neutts.rs) demonstrates the callback API. A scheduler worker passes `&|| ticket.is_cancelled()` as the predicate. Route each event by session, generation and segment. Validate the ticket again at the final sink. A full queue can return `TtsError::Backpressure`, which ends the call. A caller implementing a bounded wait must continue checking cancellation while waiting.
+5. Each `PcmChunk` owns mono `f32` samples at 24,000 Hz. `first_frame` starts at zero per segment. `GeneratedWord` uses zero-based indices and segment-relative seconds. A word can arrive before its last PCM frame. The native adapter clamps negative start-time rounding within half a sample to zero and rejects invalid timings. Derive delivered speech only from actual render receipts on the corresponding sample clock. Delivery remains unknown for a file or headless run.
+
+Invalidation, output cutoff and engine release have independent timing. Cancellation suppresses later events and returns zero from the next native audio callback. The word callback returns void, so any failure there is latched until the next audio callback or the end of the call. A worker receiving `TtsError::Cancelled` must still let the final output owner discard queued data and acknowledge the cutoff. Release the scheduler slot after the call returns. [Cancellation protocol](adr/0005-cancellation-and-engine-release.md)
+
+## Native installation and private smoke test
+
+The T0 source pin is [neuphonic/neutts at 508ae30ef672c0c523365d1671fbbd29851ada4d](https://github.com/neuphonic/neutts/tree/508ae30ef672c0c523365d1671fbbd29851ada4d/runtime), version `2.0.1`. For a source build, use a full checkout at that revision with its pinned ggml and ICU dependencies. From that checkout run the following commands. On Windows add `-T ClangCL` to the configure command. [Upstream prerequisites](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/runtime/README.md#build)
+
+```sh
+git rev-parse HEAD
+cmake -S runtime -B build -DNEUTTS_SHARED=ON -DNEUTTS_TELEMETRY_DEFAULT=-1 -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+`NeuTts::probe` and `NeuTts::open` are unsafe because loading a file executes native code. Supply a trusted build and dependencies implementing the [pinned header](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/runtime/include/neutts.h), including same-thread, non-overlapping callbacks. The loader checks the version and required exports. Verify the binary provenance and [asset hashes](MODELS.md) separately. The adapter sets `options.telemetry = 0` on every open. Use authorized, already installed model and voice assets.
+
+| `NeuTtsConfig` field | Local smoke test variable | Value |
+| --- | --- | --- |
+| `library` | `TTS_LIBRARY` | Explicit shared library file |
+| `backbone`, `decoder` | `TTS_BACKBONE`, `TTS_DECODER` | Respective Mini 1 GGUF files |
+| `data_dir` | `TTS_DATA` | Frontend directory containing `base/acronyms.txt` |
+| `voice` | `TTS_VOICE` | Existing authorized `.mtv` file |
+| `transcript`, `voice_language` | `TTS_TRANSCRIPT`, `TTS_VOICE_LANGUAGE` | Exact recording transcript and language from the same voice metadata |
+| `threads` | Fixed to 4 in the smoke test | Zero requests upstream defaults |
+
+Open the model on its synthesis worker. The adapter owns one voice and its model, serializes calls by exclusive borrow and closes the voice before the model. Query `supports_language` for the synthesis language independently of the voice language. `normalise` copies the frontend string for an opt-in local trace. Ordinary errors carry a status and operation or a static reason. Keep transcripts and local asset paths out of logs.
+
+After setting the table variables privately, run in PowerShell from the workspace root.
+
+```powershell
+$env:NEUTTS_TELEMETRY = '0'
+$env:DO_NOT_TRACK = '1'
+cargo test --locked -p speech-tts --features neutts --test local_neutts -- --ignored --nocapture
+```
+
+The smoke test cancels at the first PCM callback, restarts on the same model and streams all 14 corpus cases once with seed 42. It drops each chunk after checking continuity. It prints counts and timings only. NeuTTS retains a bounded result per call to expose `neutts_audio_cut_short`. A flagged result or a stream exceeding 30 seconds yields `TtsError::Truncated`. A rejected overlong request can also fail before the first callback. On failure account for any already delivered prefix and discard the incomplete queued result before retrying with shorter segments.
+
+**Local evidence, 2026-12-29.** On Windows 11 x64, Core i7-12700H, Rust 1.98.0, the installed 2.0.1 library and an authorized stock voice passed the cancellation and restart smoke check. The 14 cases produced 727,680 frames in 85 chunks and 110 generated word timings. The installed binary reported the expected ABI version. Its exact source revision remains unverified. Device playback, hardware stop latency, perceptual quality and repeatable performance measurements remain open. Mobile and WASM builds are compilation evidence only.
+
+## Listening and timing report
+
+Use [listening-v1.tsv](../benchmarks/tts/listening-v1.tsv) as a development set of original prompts. The target column identifies the span to judge. `spell` requests separate letter names. `word` requests a lexical pronunciation. The remaining rows give an explicit intended reading for each technical term, name, unit or version. Keep the source text unchanged for T0.
+
+1. Record the corpus SHA-256, runtime and engine commits, binary, weights, frontend and voice identifiers and hashes, voice metadata revision, OS, CPU, compute backend, thread count, seed, build flags and toolchain. Store permitted artifacts under an ignored run directory. Keep the same voice, seed and segmentation across comparable runs.
+2. For each case record the case ID, condition, raw prompt, intended reading, language, segment IDs, `normalise` result and generated timings. Capture G2P separately if instrumented, otherwise mark it unavailable. Retain an authorized local audio reference and checksum only when permitted. Include failed and truncated cases.
+3. For each blinded, randomized listening trial record the reviewer ID, case, target correctness, observed reading, prosody and voice continuity. Use 1–5 scales for prosody and continuity, from clearly disruptive to natural. Report counts and disagreement by language and category. Independent ASR may supplement listener judgments. Record negative results and retain T0. Grouping, lexicon, mixed G2P and language-span candidates require separate evidence.
+4. For timing runs separate cold load, segmentation wait, request to first PCM, synthesis wall time divided by generated duration, and request to audible sound. Log cancellation request, cutoff acknowledgement, engine return, last actual render, hardware buffering uncertainty, underruns and queue peak. Report p50/p95/p99 and sample counts with and without concurrent ASR. Leave unobserved fields unknown. The private smoke test measures only the synthesis call and first PCM after frontend inspection.
