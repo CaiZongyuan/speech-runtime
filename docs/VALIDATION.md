@@ -60,7 +60,7 @@ On the same emulator, [Java streaming recognition](ANDROID.md) ran under ART wit
 | --- | --- | --- |
 | Windows audio | WASAPI enumerated two inputs and three outputs. A 500 ms synthetic silence WAV at 24 kHz rendered 24,000 stereo frames at 48 kHz in 47 callbacks, zero underruns. Maximum observed callback 36.8 µs. | Actual acoustic latency, mic loop, double-talk, physical device changes and sustained operation |
 | AEC and barge-in | Sonora 0.3.0 synthetic echo loop, bounded queue, pause/resume, delayed cutoff and stale-event tests | Live tuning and false-cutoff measurements across speakers and headsets |
-| iOS | ARM64 device and simulator archives, C consumer link checks, XCFramework generation and Swift PCM test bundle compilation | Recognition with verified assets, app permissions, session changes and physical iPhone validation |
+| iOS | ARM64 device and simulator archives, C consumer links, XCFramework and [model-free Swift tests on an x86-64 iPhone 16 simulator, iOS 18.5](https://github.com/CaiZongyuan/speech-runtime/actions/runs/52552060327/job/162596695826) | Recognition with verified assets, app permissions, session changes and physical iPhone validation |
 | Web / Node | Rust WASM, real TinyASR WASM in Node and simulated browser Worker and AudioWorklet APIs | Browser microphone tests across Chromium, Safari and Firefox, browser-local synthesis feasibility |
 | Desktop | React build, headless interaction tests and Windows NSH executable link | Native WebView2, microphone, audible playback and system input tests |
 

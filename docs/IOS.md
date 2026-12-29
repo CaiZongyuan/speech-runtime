@@ -54,6 +54,8 @@ func recognize(directory: String, next: @escaping @Sendable () -> Input,
 
 ## Verify on a Mac
 
+The [hosted run at `483a97c`](https://github.com/CaiZongyuan/speech-runtime/actions/runs/52552060327/job/162596695826) compiled the ARM64 test bundle and ran model-free tests on an Intel iPhone 16 simulator with iOS 18.5. The decoder test needs locally installed assets and was skipped in CI.
+
 After generating the XCFramework, set `SIMULATOR_UDID` to an available ARM64 destination from `xcodebuild -showdestinations -scheme SpeechRuntime` in `bindings/ios`. Run from that directory.
 
 ```sh
