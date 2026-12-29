@@ -2,7 +2,7 @@
 
 [English](PLAN.md) · [主 Roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1) · [术语表](../GLOSSARY.md) · [开发顺序](#5-实际实施顺序)
 
-**2026-12-29 · Core v0.1 设计已确认。** 实现将从 [M0 一致性用例](CORE.zh-CN.md#首个一致性用例)开始，性能目标待实测。英文版为工程决策主版本，中文版本同步维护。
+**2026-12-29 · M0 开发中。** [合成取消用例](../benchmarks/README.md) 已通过公开 SDK 和 CLI 验证，语音性能目标待引擎和真机实测。英文版为工程决策主版本，中文版本同步维护。
 
 ## 1. 项目定位、范围与设计原则
 
@@ -57,7 +57,9 @@ speech-runtime/
   Cargo.toml
   crates/
     speech-core/     # ID、事件、音频帧、时钟、接口、文本及纯策略
-    speech-audio/    # CPAL、重采样、AEC、ring buffer
+    speech-audio/    # 可选桌面 CPAL、环形缓冲和 WAV 转换
+    speech-models/   # 注册表、会话与调用生命周期、可选模型清单
+    speech-ffi/      # 移动端宿主 PCM 的实验性 C 接口
     speech-asr/      # Session、热词、修订、文本优化
     speech-tts/      # 文本前端、分段、流式合成、播放状态
     speech-duplex/   # 话轮、打断、异步取消、Responder
@@ -76,7 +78,7 @@ speech-runtime/
   docs/
 ```
 
-这是计划结构而非现有代码。避免过早拆分过多 crate；只有平台依赖、模型依赖、所有权或测试边界足够独立时再拆分。
+以上结构含规划中的 ASR、TTS、双工与平台集成。当前实现入口见[工作区](../Cargo.toml)和[运行说明](../README.zh-CN.md#运行-m0-检查)。只有平台依赖、模型依赖、所有权或测试边界足够独立时再拆分 crate。
 
 ### 2.2 责任与状态
 
@@ -143,13 +145,17 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 
 追踪 [#7](https://github.com/CaiZongyuan/speech-runtime/issues/7)。先做最少的共享基础设施，不做完整 UI。
 
-- [ ] Cargo Workspace、必要 crate 与可选 features；支持假模型、假采播设备。共享纯核心能编译 wasm32，不依赖原生 FFI。
-- [ ] Typed IDs、时钟/sample offset、Audio Frame、事件、能力描述、错误、取消、文本版本协议；定义音频缓冲所有权与跨线程生命周期。
-- [ ] CPAL 设备枚举/选择、采录、播放、采样格式转换、重采样与混音。记录漂移、underrun/overrun，设备丢失后显式重启。
-- [ ] 有界预分配 SPSC Ring Buffer，回调线程无推理、阻塞锁或网络。过载不能静默跳过时间；记录 discontinuity。限制独立 worker 的线程资源。
+- [x] 工作区已有可移植核心、Runtime、CLI、模型注册表、可选桌面音频和移动端 C 验证接口。通过[公开调用方测试](../crates/speech-core/tests/host_pcm.rs)验证 PCM 布局、中断和时钟连续性。
+- [x] 类型化 ID、有界调度、分阶段取消、送播回执，以及原始转写修订、独立草稿和已提交快照。[生命周期测试](../crates/speech-runtime/tests/lifecycle.rs) · [转写测试](../crates/speech-core/tests/transcript.rs)
+- [x] 模型按需加载、资源预留、卸载策略，以合成资产离线验证大小及 SHA-256。[模型测试](MODELS.md)
+- [x] CLI 一致性测试、JSONL 回放和模型命令。Windows 已验证 CPAL 0.18.2 设备枚举。[桌面音频](AUDIO.md)
+- [x] Android、iOS 真机和 iOS 模拟器的 ARM64 静态库构建、Android NDK 交叉链接及 WASM 运行时构建。[移动端范围](MOBILE.md)
+- [ ] 在托管运行器验证 [CI 矩阵](../.github/workflows/ci.yml)，另测移动应用链接、真实中断恢复和路由切换。
+- [x] 合成测试覆盖采集转 16 kHz、24 kHz 输入重采样、有界 SPSC 队列、采集溢出、播放欠载、时钟重置及设备错误。[音频测试](../crates/speech-audio/src/callback.rs)
+- [ ] 真机验证设备选择、热插拔和不连续恢复。验证 ASR、TTS 和 DSP 并发时的回调预算，音频回调中禁止推理、内存分配、锁和网络 I/O。
 - [ ] WebRTC APM 可选原生适配，10ms 帧，真实 render 参考及延迟对齐；先 WAV loopback 再 Live。根据宿主是否已提供 AEC 防止重复处理。
-- [ ] 模型 Manifest：仓库/权重 revision、SHA-256、量化、大小、语言、采样率、引擎 commit、license、前端数据/decoder/voice/VAD。下载由用户触发、校验后可离线；私有音频/权重/Token 不入库。
-- [ ] 基础 CLI（拟定）`speech devices`、`speech record`、`speech play`、`speech models list/verify`。
+- [ ] 填入真实模型清单，锁定来源版本、SHA-256、大小、语言、采样率、量化、引擎版本、许可和辅助数据。补充由用户主动触发的下载与第三方声明，权重和凭据保留在 Git 之外。
+- [ ] 在授权的真实设备上运行 `speech record` 和 `speech play`，记录回调统计及故障后的显式重开流程。
 - [ ] 运行 `cargo fmt --check`、Clippy 和测试。CI 编译 Windows、macOS、Linux 与 wasm32 目标上的可移植核心。由外部 Rust 调用方通过公开 API 驱动模拟音频和引擎，CLI 运行同一用例。在未安装界面工具链或受限权重的环境中核对事件顺序与取消行为。
 
 验收：真实桌面麦克风→WAV、WAV→扬声器；模拟设备验证溢出、时钟、错误和清理；可复用的跨平台核心与模型锁，不依赖私有资产即可进行硬件无关测试。
@@ -302,7 +308,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 
 ### 首次集成和并行开发
 
-#7 和 #5 先验证[无权重取消用例](CORE.zh-CN.md#首个一致性用例)。以下改动分别审查，共用契约合入后可并行推进 Trace 和模型管理。
+#7 和 #5 共用[无权重取消用例](CORE.zh-CN.md#首个一致性用例)。以下改动分别验收。
 
 | 改动 | 前置依赖 | 验收证据 |
 | --- | --- | --- |
@@ -368,7 +374,7 @@ NSH 通过 `WM_HOTKEY` 上报一次全局按键。Windows 适配器还要在其�
 
 本地 Rust 开发使用 [huacnlee/cargo](https://huacnlee.github.io/cargo/zh-CN/)。Windows x64 的 v0.103.0-6 MSVC 压缩包校验后解至主检出的 `local-data/tools/huacnlee-cargo/0.103.0-6/`，各工作树可在当前 PowerShell 会话中启用。该版本共享编译中间产物，并忽略 `--target-dir`。各工作树将 Trace 和基准结果留在各自的 `runs/` 下。[校验值及启用命令](PLAN.md#local-development) · [构建行为](https://github.com/huacnlee/cargo/blob/v0.103.0-6/README.md#what-changes)
 
-CI、正式基准（含 B0）和发布统一使用 M0 锁定的官方 Rust/Cargo 工具链，使用 `rustup run <pinned-version> cargo` 显式调用。每次运行清单记录所用工具链的 `cargo -Vv` 和 `rustc -Vv` 输出。
+CI、正式基准（含 B0）和发布统一使用官方 Rust/Cargo 1.98.0。安装该版本后使用 `rustup run 1.98.0 cargo` 显式调用。每次运行清单记录所用工具链的 `cargo -Vv` 和 `rustc -Vv` 输出。
 
 ## 6. 隐私、可复现与项目边界
 

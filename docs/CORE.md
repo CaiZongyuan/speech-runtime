@@ -2,7 +2,7 @@
 
 [简体中文](CORE.zh-CN.md) · [Engineering plan](PLAN.md) · [Glossary](../GLOSSARY.md)
 
-**Accepted v0.1 design, pre-implementation.** The behaviors below guide M0–M2. Method and error names illustrate the proposed Rust API. The [engineering plan](PLAN.md#5-delivery-plan) defines the delivery order.
+**Accepted v0.1 design, M0 in progress.** The following contract spans M0–M2. The current synchronous APIs are `HostAudioStream`, `Transcript`, `Scheduler`, `Ticket` and `models::ModelRegistry`. Session inference and async event streams are planned. [Build and verify](../README.md#run-the-m0-checks) · [Engineering plan](PLAN.md#5-delivery-plan)
 
 ## Two ways to supply audio
 

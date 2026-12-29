@@ -2,7 +2,7 @@
 
 [简体中文](PLAN.zh-CN.md) · [Roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1) · [Glossary](../GLOSSARY.md) · [Delivery plan](#5-delivery-plan)
 
-**2026-12-29 · Core v0.1 design accepted.** Implementation starts with the [M0 conformance case](CORE.md#first-conformance-case). Performance targets await measurement.
+**2026-12-29 · M0 in progress.** The [synthetic cancellation case](../benchmarks/README.md) runs through the public SDK and CLI. Speech performance targets await engine and device measurements.
 
 ## 1. Product thesis and constraints
 
@@ -27,10 +27,12 @@ Dependencies point from hosts to the SDK. Keep CPAL, native FFI, browser APIs, N
 
 ```text
 speech-runtime/
-  Cargo.toml                 # workspace, planned
+  Cargo.toml                 # Rust workspace
   crates/
     speech-core/             # IDs, frames, events, traits, transcript, pure policy
-    speech-audio/            # native CPAL, clocks, DSP, AEC, ring buffers
+    speech-audio/            # optional desktop CPAL, ring buffers, WAV conversion
+    speech-models/           # registry, session and call leases, optional manifest
+    speech-ffi/              # experimental C boundary for mobile host PCM
     speech-asr/              # session, revisions, hotwords, cleanup
     speech-tts/              # text frontend, segmenter, streaming PCM, playback model
     speech-duplex/           # controller, turn policy, cancellation, responder
@@ -49,7 +51,7 @@ speech-runtime/
   docs/
 ```
 
-Start with coarse modules; create crates only when optional dependencies, platform boundaries or testing justify it. The proposed paths and commands are **contracts to implement**, not existing files.
+The layout includes planned ASR, TTS, duplex and platform integrations. The [workspace](../Cargo.toml) and [quick start](../README.md#run-the-m0-checks) identify the implemented entry points. Add crates when optional dependencies, platform boundaries or testing justify them.
 
 ### Ownership and interfaces
 
@@ -152,15 +154,19 @@ Use the issue tracker for execution. Where an issue includes both SDK and demo w
 Tracking issue: [#7](https://github.com/CaiZongyuan/speech-runtime/issues/7)
 
 ## Scope
-Create the minimum reusable Rust workspace and typed streaming contracts. Do not integrate a GUI or train models here. Keep the core compilable for WASM without device, network, threads or native FFI dependencies.
+Keep the portable core usable without devices, networking, threads or native FFI. The following checks distinguish local implementation evidence from pending hardware and CI runs.
 
-- [ ] Cargo workspace: core, audio, ASR, TTS, duplex, engine adapters, runtime/facade and CLI; features select optional engines; tests with fake capture/render and fake inference. Avoid premature microcrates.
-- [ ] Contracts: `SessionId`, `TurnId`, `UtteranceId`, `GenerationId`, `SegmentId`, monotonic/sample-clock timestamps, `AudioFrame` (sample rate, channels, domain, sample offset, discontinuity), typed events, cancellation, errors, engine capabilities and ownership. Track stable text, the editable draft and the submitted revision separately.
-- [ ] Device backend CPAL: microphone and speaker enumeration/selection, native sample format negotiation, resample/downmix capture to 16 kHz, TTS 24 kHz to render rate. Device time and host monotonic clock mapping; drift/underrun/overrun reporting. Hotplug/error recovery with explicit discontinuity.
-- [ ] Preallocated SPSC bounded buffers; no model work, blocking locks, allocation or network I/O in audio callback. Overflow policy explicit; report loss instead of silently pretending continuous audio. Separate worker budgets for ASR, TTS, DSP and control. Use native threads or native async at host boundary; core policy pure functions.
+- [x] Workspace with portable core, runtime, CLI, model registry, optional desktop audio and mobile C probe. Verify host PCM layout, stream interruptions and clock continuity with [public tests](../crates/speech-core/tests/host_pcm.rs).
+- [x] Typed IDs, bounded scheduler, two-phase cancellation, render receipts and raw transcript revisions with independent drafts and frozen submissions. [Lifecycle tests](../crates/speech-runtime/tests/lifecycle.rs) · [Transcript tests](../crates/speech-core/tests/transcript.rs)
+- [x] On-demand model loading with resource reservations and unload policies. Offline size and SHA-256 checks use the synthetic model fixture. [Model tests](MODELS.md)
+- [x] CLI conformance, JSONL replay and model commands. CPAL 0.18.2 device enumeration verified on Windows. [Desktop audio](AUDIO.md)
+- [x] ARM64 static library builds for Android, iOS devices and iOS simulators, Android NDK cross-link and WASM runtime build. [Mobile scope](MOBILE.md)
+- [ ] Verify the [CI matrix](../.github/workflows/ci.yml) on hosted runners. Test mobile application linking, real interruption recovery and route changes separately.
+- [x] Synthetic tests cover 16 kHz capture conversion, 24 kHz source resampling, bounded SPSC queues, input overflow, output starvation, clock resets and device errors. [Audio tests](../crates/speech-audio/src/callback.rs)
+- [ ] Exercise real device selection, hotplug and discontinuity recovery. Confirm callback budgets during concurrent ASR, TTS and DSP work. Keep inference, allocation, locks and network I/O off the device callback.
 - [ ] APM adapter behind native feature: use fixed 10 ms capture/render blocks, actual render samples including gain/silence, align time/delay and handle discontinuities. First test with WAV loopback; live AEC tuning after independent ASR/TTS.
-- [ ] Model lock manifest: URI/source revision, SHA-256, size, language, sample rate, quantization, runtime revision, license and optional assets (frontend data, decoder, voices/VAD). User-initiated fetch only; checksum verification and offline mode; no tokens/audio/model weights committed. Add third-party notices, license review task before redistribution.
-- [ ] Minimal CLI: `speech devices`, `speech record`, `speech play`, `speech models list/verify` (proposed command names). Use fixtures and JSONL trace format from benchmark issue.
+- [ ] Populate real model locks with source revision, SHA-256, size, language, rate, quantization, engine revision, license and auxiliary data. Add user-initiated fetch and third-party notices. Keep weights and credentials outside Git.
+- [ ] Exercise `speech record` and `speech play` on an authorized real device, retain callback statistics and document explicit reopen after failure.
 
 ## Done when
 - Run `cargo fmt --check`, Clippy and tests. CI compiles the portable core on Windows, macOS, Linux and wasm32. Run a public API integration test as an external Rust caller using fake audio and engines, then exercise the same fixture through the CLI. Check event order and cancellation with no UI tools or gated weights installed.
@@ -354,7 +360,7 @@ Report per-language/category, P50/P95/P99, counts, errors and hardware; not only
 
 ### First integration and parallel work
 
-Start #7 and #5 with the [weight-free cancellation case](CORE.md#first-conformance-case). The following are proposed changes for separate review. Trace and model work can proceed in parallel once the shared contracts land.
+The shared [weight-free cancellation case](CORE.md#first-conformance-case) anchors #7 and #5. The following changes have independent acceptance criteria.
 
 | Change | Depends on | Acceptance evidence |
 | --- | --- | --- |
@@ -436,7 +442,7 @@ cargo -Vv
 rustc -Vv
 ```
 
-The fork shares intermediate build output and ignores `--target-dir`. Keep traces and benchmark runs under each worktree’s `runs/`. CI, formal benchmarks (including B0) and releases use the same pinned official Rust/Cargo toolchain. Pin it in M0 and invoke it through `rustup run <pinned-version> cargo`. Record `cargo -Vv` and `rustc -Vv` from the selected toolchain in every run manifest. [Build behavior](https://github.com/huacnlee/cargo/blob/v0.103.0-6/README.md#what-changes)
+The fork shares intermediate build output and ignores `--target-dir`. Keep traces and benchmark runs under each worktree’s `runs/`. CI, formal benchmarks (including B0) and releases use official Rust/Cargo 1.98.0. Invoke it through `rustup run 1.98.0 cargo` after installing the pinned toolchain. Record `cargo -Vv` and `rustc -Vv` from the selected toolchain in every run manifest. [Build behavior](https://github.com/huacnlee/cargo/blob/v0.103.0-6/README.md#what-changes)
 
 Once the common contracts land on `main`, create only the branches being worked on. For example, start these two lanes from the main checkout.
 

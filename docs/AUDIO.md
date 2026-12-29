@@ -39,6 +39,18 @@ fn capture_and_play(path: &Path, mic: Option<&str>, speaker: Option<&str>)
 
 Call `speech_audio::devices()?` to list opaque IDs, names, directions and default flags on the system host. Pass the selected ID as `Some(id)` or use `None` for the current default. Device information and operation reports support Serde serialization. Call `record` and `play` on a worker thread in response to an explicit host action.
 
+## CLI and hardware checks
+
+On Windows 11 x64, the native CLI enumerated two inputs and three outputs through WASAPI. The remaining commands require an intentional local recording and playback. Choose a fresh output file each time. Append `--device <id>` to either operation to select a device from the JSON list.
+
+```sh
+cargo run --locked -p speech-cli --features native -- devices
+cargo run --locked -p speech-cli --features native -- record target/check.wav 3
+cargo run --locked -p speech-cli --features native -- play target/check.wav
+```
+
+For a three-second run, verify 48,000 mono frames at 16 kHz in the capture report. Inspect both reports for queue loss, timestamp jumps and estimated playback timing. Keep device IDs and recordings local.
+
 - **Capture** requires a new file path in an existing directory. Duration rounds up to a 16 kHz frame and must fit a classic RIFF file. The worker averages channels, resamples mono floats and writes PCM16. It publishes the temporary file after successful finalization with overwrite protection.
 - **Playback** accepts PCM8/16/24/32 or float32 WAV. The worker averages the channels, resamples at the output rate and duplicates mono to all device channels. Both directions support 1–32 channels and 8–192 kHz. Negotiation prefers the device default, then a supported PCM range.
 - **Pressure and failures** use a preallocated 250 ms SPSC queue of native interleaved samples. Capture stops at the first overflow with an `Overrun` error carrying the first missing device frame and lost count. Playback waits for queue space on the worker. An empty callback queue inserts format-correct silence and counts the underrun. End padding is excluded. A CPAL stream error, including route changes, ends the operation. Each wait for queue progress or drain times out after five seconds. Retry by selecting a device and starting a fresh operation.

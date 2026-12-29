@@ -34,6 +34,7 @@ cargo build -p speech-ffi --target aarch64-apple-ios
 cargo build -p speech-ffi --target aarch64-apple-ios-sim
 ```
 
-The C smoke test passed on Windows x64 with MSVC. All three arm64 static
-archives built there. Mobile linking, device interruptions and audio hardware
-still require platform tests.
+The C smoke test passed on Windows x64 with MSVC. All three ARM64 static
+archives built there and an Android NDK C consumer linked successfully.
+Apple SDK linking, mobile execution and real audio hardware still require
+platform tests. [Mobile verification](../../docs/MOBILE.md#mobile-library-checks)

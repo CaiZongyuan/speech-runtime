@@ -1,6 +1,6 @@
 # Agent development guide
 
-Read [docs/PLAN.md](docs/PLAN.md) (canonical) and [docs/PLAN.zh-CN.md](docs/PLAN.zh-CN.md). The current repository is a pre-implementation specification, not a working speech runtime. Track work in [roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1).
+Read [docs/PLAN.md](docs/PLAN.md) (canonical) and [docs/PLAN.zh-CN.md](docs/PLAN.zh-CN.md). M0 is in progress. Use the [verification commands](README.md#run-the-m0-checks) and track work in [roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1).
 
 **The product is the embeddable Rust speech runtime and SDK.** Verify each runtime capability through the public API, headless tests and the CLI before relying on a demo. Desktop and Web are optional development, testing and demonstration hosts. Keep UI dependencies, shortcuts, storage and presentation in the hosts. Core builds, tests and benchmarks must run independently of both UIs. [Runtime boundary](docs/adr/0003-runtime-and-reference-hosts.md)
 
@@ -17,6 +17,7 @@ Follow the [Core SDK contract](docs/CORE.md) for host PCM, managed devices, mode
 
 - Use [huacnlee/cargo for local Rust development](docs/PLAN.md#local-development). Keep pinned upstream source references in `.references/` and parallel Git worktrees in `.worktrees/` under the main checkout. Both are local. Resolve build dependencies from versioned manifests.
 - Keep the Rust core WASM-compatible, engine-agnostic, streaming-first and local-first. Native and browser audio backends are replaceable.
+- Treat Android and iOS embedding as a core requirement. Keep the host PCM path independent of desktop features. Check ARM64 Android, iOS device and iOS simulator builds, and distinguish cross-compilation from device evidence. [Mobile lifecycle](docs/MOBILE.md)
 - Audio callback is a realtime boundary: no blocking, heavy compute or unbounded memory. Explicit backpressure and errors; timestamp capture and actual render.
 - Preserve ASR provisional vs stable text and explicit replacements; never silently rewrite already submitted user text. Use turn/generation IDs, cancel and reject stale tokens/PCM.
 - Pin exact engine/model/data versions; gated assets only through user-approved download. Do not commit weights, raw private recordings, credentials or undisclosed transcriptions.
