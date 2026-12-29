@@ -143,8 +143,18 @@ public final class AsrSmoke {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("--model-free")) {
+            String missing = new java.io.File(System.getProperty("java.io.tmpdir"),
+                    java.util.UUID.randomUUID().toString()).getAbsolutePath();
+            expect(AsrException.INVALID_ARGUMENT, () -> AsrSession.open(".", "en", 1));
+            expect(AsrException.INVALID_ARGUMENT, () -> AsrSession.open(missing, "zh-Hans", 33));
+            expect(AsrException.INVALID_ARGUMENT, () -> AsrSession.open(missing, "en\0", 1));
+            expect(AsrException.MODEL_ERROR, () -> AsrSession.open(missing + "/\uD83D\uDE80", "zh-Hant", 1));
+            System.out.println("ASR JNI model-free checks passed");
+            return;
+        }
         if (args.length != 3) {
-            throw new IllegalArgumentException("AsrSmoke ABSOLUTE_MODEL_DIR LANGUAGE SYNTHETIC_MONO_16K_S16LE.pcm");
+            throw new IllegalArgumentException("AsrSmoke --model-free | ABSOLUTE_MODEL_DIR LANGUAGE SYNTHETIC_MONO_16K_S16LE.pcm");
         }
         expect(AsrException.INVALID_ARGUMENT, () -> AsrSession.open(args[0], "en\0", 1));
         // A supplementary code point must survive UTF-8 validation and reach the file lookup.

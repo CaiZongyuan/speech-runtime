@@ -150,13 +150,14 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 - [x] 模型按需加载、资源预留、卸载策略，以合成资产离线验证大小及 SHA-256。[模型测试](MODELS.md)
 - [x] CLI 一致性测试、JSONL 回放和模型命令。Windows 已验证 CPAL 0.18.2 设备枚举。[桌面音频](AUDIO.md)
 - [x] Android、iOS 真机和 iOS 模拟器的 ARM64 静态库构建、Android NDK 交叉链接及 WASM 运行时构建。[移动端范围](MOBILE.md)
-- [ ] 在托管运行器验证 [CI 矩阵](../.github/workflows/ci.yml)，另测移动应用链接、真实中断恢复和路由切换。
+- [x] `4a52855` 已通过托管运行器的 Windows、macOS、Linux、wasm32、Android 和 iOS 构建检查。[CI 矩阵](../.github/workflows/ci.yml) · [运行记录](https://github.com/CaiZongyuan/speech-runtime/pull/12/checks)
+- [ ] 验证移动应用链接、真实中断恢复和路由切换。
 - [x] 合成测试覆盖采集转 16 kHz、24 kHz 输入重采样、有界 SPSC 队列、采集溢出、播放欠载、时钟重置及设备错误。[音频测试](../crates/speech-audio/src/callback.rs)
 - [ ] 真机验证设备选择、热插拔和不连续恢复。验证 ASR、TTS 和 DSP 并发时的回调预算，音频回调中禁止推理、内存分配、锁和网络 I/O。
 - [x] 通过 Sonora 0.3.0 提供可选 WebRTC AEC3，成对处理 10 ms 采集与实际送播信号，支持时钟映射、断流处理和合成回声环回。[音频实现](AUDIO.md)
 - [x] TinyASR 公开资产锁定及显式下载。Mini 1 Q8 预置音色配置支持独立授权后的校验。[识别](ASR.md) · [合成](TTS.md)
 - [ ] 在授权的真实设备上运行 `speech record` 和 `speech play`，记录回调统计及故障后的显式重开流程。
-- [ ] 运行 `cargo fmt --check`、Clippy 和测试。CI 编译 Windows、macOS、Linux 与 wasm32 目标上的可移植核心。由外部 Rust 调用方通过公开 API 驱动模拟音频和引擎，CLI 运行同一用例。在未安装界面工具链或受限权重的环境中核对事件顺序与取消行为。
+- [x] 运行 `cargo fmt --check`、Clippy 和测试。CI 编译 Windows、macOS、Linux 与 wasm32 目标上的可移植核心。由外部 Rust 调用方通过公开 API 驱动模拟音频和引擎，CLI 运行同一用例。在未安装界面工具链或受限权重的环境中核对事件顺序与取消行为。
 
 验收：真实桌面麦克风→WAV、WAV→扬声器；模拟设备验证溢出、时钟、错误和清理；可复用的跨平台核心与模型锁，不依赖私有资产即可进行硬件无关测试。
 
@@ -167,6 +168,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 **核心要求：复用 TinyASR 的真实能力，不重复实现其二次解码。** 上游 Session::push 接收 16kHz PCM，内部 40ms 帧，320ms 流式 greedy 与有左上下文的 full-context 重解码。单语言 Session 不能宣称任意中英混合识别。
 
 - [x] 锁定 TinyASR ABI 10 与模型资产，提供模型所有权、beam、线程和语言控制。已验证运行时加载与可选静态链接的 C 接口。[适配器](ASR.md) · [C 调用方](ASR-FFI.md)
+- [x] 通过有界队列[异步读取识别事件](ASR.md#read-ordered-events-asynchronously)，覆盖背压重试、终止事件送达和解码错误传递。[测试](../crates/speech-asr/tests/events.rs)
 - [x] SDK 和 JSONL 命令行入口（`speech asr --file <wav>` 或 `speech asr --mic --language zh-Hans`）提供有序的临时、稳定、替换和语句结束事件，保留词间连接标记、时间戳与原始结果。默认识别语言为 `zh-Hans`，可选 `zh-Hant` 和 `en`。切换语言时新开会话，自动语言路由另行实验。[语言选择](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs#L89-L111) · [模型语言代码](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/index.html#L278-L294)
 - [x] 事件合并：`Commit` 是新增稳定词，`Partial(open, tail)` 是替换临时范围，`Replace` 是 tinypar 结束时可能全量替换前文。应用内暂存可修订；已插入其他应用中的文本不能静默被全量替换。实现 monotonic revision、去重、乱序丢弃、暂停、结束和取消。
 - [ ] 显式热词和授权上下文共用一个 ContextGraph，连续调用两个设置接口会覆盖前者。按来源、优先级、有效期和分数合并候选，限量后一次设置。上游使用 Aho-Corasick BPE token 路径，默认分数 1.3，拒绝单 token 热词。测试两种来源并用、开关、beam=1 与 beam>1、常见词和罕见词，记录缺席热词误插入率。[上下文设置](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/session.rs#L146-L163)
@@ -202,7 +204,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 - [x] 快速打断通道独立于 320 ms ASR 分块。AEC 后的 VAD 或能量检测触发临时暂停，随后结合语音持续时间和文本区分真实打断、短附和与咳嗽。限制暂停时长，误判时从送播游标恢复。
 - [ ] B0 最小实现：TinyASR EOU + 静音 fallback；固定 VAD 与状态机。动作 WAIT、PREFILL（B0 默认不启用）、COMMIT/RESPOND、PAUSE、RESUME、CANCEL/BARGE_IN、BACKCHANNEL，记录决策原因/版本/阈值。ASR 句子冻结不等于用户话轮已结束。
 - [ ] Capture/Turn/Response/Output 独立状态；turn & generation ID；取消 responder、TTS、播放队列，丢弃迟到 token/PCM，Fast path 和 Confirmation path 独立。对话历史尽可能基于实际已经播放的内容。
-- [ ] 可取消 Responder：确定性 Mock fixture、可选 HTTP 流式文本模型；可适配 Pi 等运行时而不绑定其实现。预生成文本不触发副作用工具；意图确认后才允许上层请求真实动作。
+- [x] 用离线 Mock 和可选 HTTP 流式接口测试 `Responder` 的增量文本、完成、错误、取消和过期事件。话轮策略与外部服务执行解耦。[控制器测试](LIVE.md#verify-without-devices-or-models) · [本地回环测试](VALIDATION.md#recognition-and-synthesis)
 - [ ] SDK 事件流提供转写、话轮状态、生成与送播的词、暂停、恢复和取消事件。用 CLI 验证离线级联，演示端可观察同一事件流。
 - [ ] Comparator：Euphon VAD-R 的双通道 20ms，DuplexTurn Nano 的 40ms 接口；验证实际 ONNX 文件、缓存、heads、输入采样率、语言、输出、状态更新和 license。浏览器 EOU demo 不代表双通道 barge/backchannel 全部验证。模型需持续上下文时不得随意停止；测试神经模型与 B0 的公平比较。
 
@@ -263,6 +265,8 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 验收：baseline 与接受/拒绝的候选可以用同一命令与数据复现；无法改变独立 evaluator 及测试；至少得到可测实际收益或有价值的负结果；人工 A/B 验证自然度、附和、打断；版本可回滚，不是在线自进化。
 
 ### M5 — 跨平台 SDK、移动设备、浏览器与授权
+
+移动 SDK 通过 [Android JNI](ANDROID.md) 和 [Swift](IOS.md) 提供带时间戳的 PCM 与流式识别接口。OnePlus PHK110 真机已验证原生识别和 Java PCM，Android 16 模拟器已验证 Java 识别。iPhone 真机与实际音频路由验证仍待完成。[平台证据](VALIDATION.md#android)
 
 追踪 [#2](https://github.com/CaiZongyuan/speech-runtime/issues/2)。不阻塞 M1/M2 的真实原生运行。
 

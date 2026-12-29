@@ -40,7 +40,8 @@ target/release/speech cascade --file sample.wav --reply "已收到。" --output 
 
 ## 嵌入 SDK
 
-- [Android JNI 与 iOS Swift](docs/MOBILE.md) · [C 流式识别](docs/ASR-FFI.md) · [C 调度接口](crates/speech-ffi/README.md)
+- [Rust 异步识别](docs/ASR.md#read-ordered-events-asynchronously) · [Android JNI](docs/ANDROID.md) · [iOS Swift](docs/IOS.md)
+- [移动端 PCM 生命周期](docs/MOBILE.md) · [C 流式识别](docs/ASR-FFI.md) · [C 调度接口](crates/speech-ffi/README.md)
 - [浏览器 Worker 与 Node.js](docs/WEB.md) · [Python](bindings/python/README.md) · [NSH 开发宿主](docs/DESKTOP.md)
 
 ## 首期场景

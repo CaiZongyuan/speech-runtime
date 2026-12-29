@@ -24,6 +24,7 @@ Use a fresh path for the trace. The deterministic duplex scenario contains 121 o
 Windows 11 x64, Intel Core i7-12700H, 32 GiB RAM. The native TinyASR library was built from revision `8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0` with ABI 10. The installed Mini 1 DLL reported version 2.0.1, SHA-256 `33a324e76351ba5c9cb02845c2e643258ffbb0b50cb2caed4291dc997ed0d7bd`. Its precise source commit is unverified. Mini 1 used the [Q8 stock profile](../models/neutts-mini-1.toml) with four CPU threads and seed 42. The following are local integration checks with synthetic inputs.
 
 - The Mandarin prompt below produced 101,760 mono frames at 24 kHz. TinyASR received 67,840 resampled frames at 16 kHz. Both `zh-Hans` and `zh-Hant` yielded the expected wording in the selected script. With the verified profile, the offline mock reply produced 36,480 frames. File output leaves render evidence unknown.
+- A loopback HTTP server streamed scripted SSE deltas to `cascade` with the process proxy set to an unreachable address. Local recognition and synthesis completed with 32,640 generated frames. This covers the streaming transport with a scripted responder. [Responder options](LIVE.md#opt-in-to-a-hardware-run)
 - The English round trip with the same Mandarin reference voice lost words. The prompt “This is a test of the local speech runtime.” yielded “This is a test of the list...”. This test alone cannot isolate recognition from synthesis errors.
 - An independent evaluator scored a release CLI on 40 LibriSpeech dev-clean clips. CER was 7.34%, WER 19.94%, and session RTF 0.4133 against a 0.2 target. All five re-scored artifacts matched byte for byte. Dataset overlap with training is unknown. [Procedure, pins and definitions](ASR-BENCH.md)
 - The NeuTTS callback cancellation test restarted synthesis on the same model and processed all 14 bilingual prompts. Human pronunciation, prosody and voice-continuity ratings are pending. [Listening procedure](TTS.md)
@@ -49,7 +50,9 @@ The OnePlus PHK110 running Android 16 executed local test binaries built for ARM
 
 These are one-shot session observations, including processing and event delivery. The English output matched the synthetic sentence. The Chinese outputs changed an internal comma to a full stop. Input SHA-256 values were `fc573fc7b28832d302790ef9c4dc0b664c00fb3bd52886598678fdee0b0c38d8` and `9bcf5810bba7f038f16ace5d4acd53eaa6d0c1ffc2c9907c9dc6d902e4a6480c`. Test files were removed from the phone.
 
-On an Android 16 x86-64 emulator, the first inference test crashed at thread exit in `pthread_key_clean_all` after unloading the Rust engine. Android now retains the engine code mapping with `RTLD_NODELETE` while releasing models normally. Both synthetic speech and three-language silence tests passed after the fix. Real routing, focus, microphone, playback and battery tests still require host application runs. [Mobile guide](MOBILE.md)
+On an Android 16 x86-64 emulator, the first inference test crashed at thread exit in `pthread_key_clean_all` after unloading the Rust engine. Android now retains the engine code mapping with `RTLD_NODELETE` while releasing models normally. Both synthetic speech and three-language silence tests passed after the fix.
+
+On the same emulator, [Java streaming recognition](ANDROID.md) ran under ART with `-Xcheck:jni` on the two inputs above. Each language mode produced 19 ordered events. Final raw and stable text matched the ARM64 C caller in each mode. The smoke test also exercised wrong-thread calls, cancellation with queued revisions, repeated finish and invalid buffer ranges. The number of interim events varies with engine refresh timing. Real routing, focus, microphone, playback and battery tests still require host application runs. [Mobile guide](MOBILE.md)
 
 ## Platform evidence and release gates
 
@@ -57,7 +60,7 @@ On an Android 16 x86-64 emulator, the first inference test crashed at thread exi
 | --- | --- | --- |
 | Windows audio | WASAPI enumerated two inputs and three outputs. A 500 ms synthetic silence WAV at 24 kHz rendered 24,000 stereo frames at 48 kHz in 47 callbacks, zero underruns. Maximum observed callback 36.8 µs. | Actual acoustic latency, mic loop, double-talk, physical device changes and sustained operation |
 | AEC and barge-in | Sonora 0.3.0 synthetic echo loop, bounded queue, pause/resume, delayed cutoff and stale-event tests | Live tuning and false-cutoff measurements across speakers and headsets |
-| iOS | ARM64 device and simulator archives, C consumer link checks and XCFramework generation | App-level permissions, session changes and physical iPhone validation |
+| iOS | ARM64 device and simulator archives, C consumer link checks, XCFramework generation and Swift PCM test bundle compilation | Recognition with verified assets, app permissions, session changes and physical iPhone validation |
 | Web / Node | Rust WASM, real TinyASR WASM in Node and simulated browser Worker and AudioWorklet APIs | Browser microphone tests across Chromium, Safari and Firefox, browser-local synthesis feasibility |
 | Desktop | React build, headless interaction tests and Windows NSH executable link | Native WebView2, microphone, audible playback and system input tests |
 

@@ -56,6 +56,18 @@ jobs:
           target/debug/speech_pcm_smoke
           cc -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include crates/speech-ffi/tests/conformance.c target/debug/libspeech_ffi.a -ldl -lpthread -lm -o target/debug/speech_conformance
           target/debug/speech_conformance benchmarks/fixtures/cancellation-v1.jsonl
+      - if: runner.os == 'Linux'
+        name: Run the Java host contracts with JNI checks
+        run: |
+          cargo build --locked -p speech-ffi --features tinyasr
+          jdk="$JAVA_HOME_17_X64"
+          "$jdk/bin/javac" --release 8 -Xlint:all -Werror -h target/jni -d target/jni bindings/android/src/main/java/org/speechruntime/*.java bindings/android/tests/*.java
+          cc -std=c11 -Wall -Wextra -Werror -fPIC -shared -Icrates/speech-ffi/include -Itarget/jni \
+            -I"$jdk/include" -I"$jdk/include/linux" bindings/android/src/main/c/speech_pcm_jni.c \
+            bindings/android/src/main/c/speech_asr_jni.c target/debug/libspeech_ffi.a \
+            -Wl,--no-undefined,--exclude-libs,ALL -ldl -lpthread -lm -o target/jni/libspeech_pcm_jni.so
+          "$jdk/bin/java" -Xcheck:jni -Djava.library.path=target/jni -cp target/jni PcmSmoke
+          "$jdk/bin/java" -Xcheck:jni -Djava.library.path=target/jni -cp target/jni AsrSmoke --model-free
 
   portable:
     strategy:
@@ -72,6 +84,7 @@ jobs:
       - uses: actions/checkout@v6.0.2
       - run: rustup toolchain install 1.98.0 --profile minimal --target ${{ matrix.target }} --no-self-update
       - run: cargo build --locked --release -p ${{ matrix.package }} --target ${{ matrix.target }}
+      - run: cargo check --locked -p speech-runtime --features async-events --target ${{ matrix.target }}
       - if: matrix.target == 'wasm32-unknown-unknown'
         uses: actions/setup-node@v6
         with:
@@ -92,9 +105,9 @@ jobs:
           cargo build --locked --release -p speech-ffi --features tinyasr --target aarch64-linux-android
           compiler="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           archive=target/aarch64-linux-android/release/libspeech_ffi.a
-          "$JAVA_HOME_17_X64/bin/javac" --release 8 -Xlint:all -Werror -h target/jni -d target/jni bindings/android/src/main/java/org/speechruntime/HostPcmStream.java bindings/android/tests/PcmSmoke.java
+          "$JAVA_HOME_17_X64/bin/javac" --release 8 -Xlint:all -Werror -h target/jni -d target/jni bindings/android/src/main/java/org/speechruntime/*.java bindings/android/tests/*.java
           "$compiler" --target=aarch64-linux-android26 -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include crates/speech-ffi/tests/asr.c "$archive" -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/speech_asr
-          "$compiler" --target=aarch64-linux-android26 -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include -Itarget/jni -fPIC -shared -Wl,--no-undefined,--exclude-libs,ALL bindings/android/src/main/c/speech_pcm_jni.c "$archive" -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/libspeech_pcm_jni.so
+          "$compiler" --target=aarch64-linux-android26 -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include -Itarget/jni -fPIC -shared -Wl,--no-undefined,--exclude-libs,ALL bindings/android/src/main/c/speech_pcm_jni.c bindings/android/src/main/c/speech_asr_jni.c "$archive" -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/libspeech_pcm_jni.so
       - if: runner.os == 'macOS'
         name: Link the iOS ARM64 C consumer
         run: |
@@ -116,14 +129,35 @@ jobs:
       - if: matrix.target == 'aarch64-apple-ios-sim'
         name: Compile the Swift package and lifecycle tests
         run: |
-          rustup target add aarch64-apple-ios
-          cargo build --release --locked -p speech-ffi --features tinyasr --target aarch64-apple-ios
+          rustup target add aarch64-apple-ios x86_64-apple-ios
+          cargo build --release --locked -p speech-ffi --features tinyasr --target aarch64-apple-ios --target x86_64-apple-ios
           mkdir -p bindings/ios/build/Headers
+          xcrun lipo -create target/aarch64-apple-ios-sim/release/libspeech_ffi.a target/x86_64-apple-ios/release/libspeech_ffi.a -output bindings/ios/build/libspeech_ffi.a
           cp bindings/ios/include/module.modulemap crates/speech-ffi/include/*.h bindings/ios/build/Headers/
           xcodebuild -create-xcframework \
             -library "$PWD/target/aarch64-apple-ios/release/libspeech_ffi.a" -headers "$PWD/bindings/ios/build/Headers" \
-            -library "$PWD/target/aarch64-apple-ios-sim/release/libspeech_ffi.a" -headers "$PWD/bindings/ios/build/Headers" \
+            -library "$PWD/bindings/ios/build/libspeech_ffi.a" -headers "$PWD/bindings/ios/build/Headers" \
             -output "$PWD/bindings/ios/build/CSpeechRuntime.xcframework"
           cd bindings/ios
           xcodebuild -list
           xcodebuild -quiet -scheme SpeechRuntime -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build-for-testing
+      - if: matrix.target == 'aarch64-apple-ios-sim'
+        name: Run model-free Swift tests on an available iPhone simulator
+        working-directory: bindings/ios
+        timeout-minutes: 12
+        run: |
+          python3 - <<'PY'
+          import re, subprocess
+          cmd = ["xcodebuild", "-scheme", "SpeechRuntime"]
+          listing = subprocess.check_output(cmd + ["-showdestinations"], text=True)
+          for row in listing.splitlines():
+              if "iOS Simulator" in row and "iPhone" in row:
+                  device = re.search(r"id:\s*([0-9A-Fa-f-]{36})", row)
+                  if device:
+                      print(row, flush=True)
+                      subprocess.run(cmd + ["-quiet", "-destination", "id=" + device[1],
+                                     "-parallel-testing-enabled", "NO", "test"], check=True)
+                      break
+          else:
+              raise SystemExit("No iPhone test destination available: " + listing)
+          PY

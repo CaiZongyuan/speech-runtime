@@ -71,6 +71,7 @@ Use x64 Developer PowerShell with `JAVA_HOME` set. Follow the [C setup](ASR-FFI.
 cargo build --locked -p speech-ffi --features tinyasr
 cl.exe /nologo /std:c11 /W4 /WX /MD /LD /Icrates/speech-ffi/include /Itarget/jni "/I$env:JAVA_HOME/include" "/I$env:JAVA_HOME/include/win32" bindings/android/src/main/c/speech_pcm_jni.c bindings/android/src/main/c/speech_asr_jni.c /Fotarget/jni/ /Fetarget/jni/speech_pcm_jni.dll /link target/debug/speech_ffi.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib
 java -Xcheck:jni '-Djava.library.path=target/jni' -cp target/classes PcmSmoke
+java -Xcheck:jni '-Djava.library.path=target/jni' -cp target/classes AsrSmoke --model-free
 foreach ($language in 'en','zh-Hans','zh-Hant') {
     $pcm = Join-Path $PWD ('local-data/' + $language.Split('-')[0] + '.pcm')
     java -Xcheck:jni '-Djava.library.path=target/jni' -cp target/classes AsrSmoke $env:SPEECH_TINYASR_MODELS $language $pcm
