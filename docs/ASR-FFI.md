@@ -91,7 +91,4 @@ foreach ($arch in 'aarch64','x86_64') {
 
 Windows cross-checks produced Android API 26 executables with 16 KiB ELF load
 alignment and ARM64 iOS device and simulator archives with all seven ASR symbols.
-Clang accepted the freestanding C header for both Apple targets. To expose ASR
-in an optional [XCFramework build](MOBILE.md#ios-swift-package), copy `speech_asr.h`
-into its generated Headers directory and add `header "speech_asr.h"` inside
-that copy of `module CSpeechRuntime`. The [Android ARM64 device check](VALIDATION.md#android) used this C consumer on synthetic PCM. Microphone capture, interruption recovery and sustained performance require separate host tests.
+Clang accepted the freestanding C header for both Apple targets. The [XCFramework build](MOBILE.md#ios-swift-package) includes `speech_asr.h` in its module map. Use the [Swift](IOS.md) and [Android JNI](ANDROID.md) guides for session ownership and ordered event delivery. The [Android ARM64 device check](VALIDATION.md#android) used this C consumer on synthetic PCM. Microphone capture, interruption recovery and sustained performance require separate host tests.

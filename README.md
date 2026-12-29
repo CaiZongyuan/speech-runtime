@@ -40,7 +40,8 @@ target/release/speech cascade --file sample.wav --reply "已收到。" --output 
 
 ## Embed the SDK
 
-- [Android JNI and iOS Swift](docs/MOBILE.md) · [C streaming recognition](docs/ASR-FFI.md) · [C scheduling](crates/speech-ffi/README.md)
+- [Rust async recognition](docs/ASR.md#read-ordered-events-asynchronously) · [Android JNI](docs/ANDROID.md) · [iOS Swift](docs/IOS.md)
+- [Mobile PCM lifecycle](docs/MOBILE.md) · [C streaming recognition](docs/ASR-FFI.md) · [C scheduling](crates/speech-ffi/README.md)
 - [Browser Worker and Node.js](docs/WEB.md) · [Python](bindings/python/README.md) · [NSH development host](docs/DESKTOP.md)
 
 ## First targets

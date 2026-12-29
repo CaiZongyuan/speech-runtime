@@ -84,6 +84,14 @@ fn recognize(dir: &std::path::Path, pcm: &[f32]) -> Result<String, AsrError> {
 - Each serializable event carries a per-session sequence, segment, revision, sample-derived source boundary, session-relative observation time in ns, raw and stable text. A synchronous batch shares an observation timestamp. Word offsets are seconds and `join` suppresses a preceding space. `partial` replaces the provisional suffix with `open` followed by `tail`. `commit` appends words once and clears the prior suffix. `replace` revises the complete raw recognition at finish. Keep submitted host text in a detached `Transcript::draft().submit()` snapshot. An `eou` reports a pause probability without a revision or a dialogue decision.
 - `pause` stops input until `resume`. `finish` drains the residual samples and emits one `final`. `cancel` discards provisional text, drops the decoder without flushing and emits one `cancelled`. Cancellation takes effect between synchronous calls. The caller owns any events already returned.
 
+## Read ordered events asynchronously
+
+Enable `async-events` on `speech-runtime` or `speech-asr`. Call `session.into_event_stream()?` on the inference worker. Keep the returned `AsrDriver` there and hand `AsrEvents` to the consumer. The driver uses the same synchronous decoder and clock. The host supplies the executor. [Public API tests](../crates/speech-asr/tests/events.rs)
+
+- The reader can mix `try_next_event()` and `next_event().await`. A poll returns `Pending` while waiting for input. Each event is delivered once. After `Final` or `Cancelled` the next read returns `Ok(None)`.
+- One batch can wait while the reader consumes its current batch. `DeliveryError::Backpressure` rejects the whole push before decoding. Retry the same block after the reader takes the queued batch. A separate slot lets `finish` or `cancel` complete with unread events.
+- Invalid input is reported to the driver for correction. A terminal decoder error reaches both sides, following earlier events on the reader. Dropping the driver early yields `Abandoned`. Dropping the reader causes the next delivery attempt to cancel the decoder and report `Closed`.
+
 ## Reproduce the synthetic speech check
 
 On Windows with the indicated offline desktop voices installed, use the same PowerShell session after building the library and installing the assets. This generates synthetic PCM under ignored `local-data/`. The test checks nonempty partial and commit events, then a stable final transcript.

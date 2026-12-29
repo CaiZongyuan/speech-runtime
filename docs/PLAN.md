@@ -161,7 +161,8 @@ Keep the portable core usable without devices, networking, threads or native FFI
 - [x] On-demand model loading with resource reservations and unload policies. Offline size and SHA-256 checks use the synthetic model fixture. [Model tests](MODELS.md)
 - [x] CLI conformance, JSONL replay and model commands. CPAL 0.18.2 device enumeration verified on Windows. [Desktop audio](AUDIO.md)
 - [x] ARM64 static library builds for Android, iOS devices and iOS simulators, Android NDK cross-link and WASM runtime build. [Mobile scope](MOBILE.md)
-- [ ] Verify the [CI matrix](../.github/workflows/ci.yml) on hosted runners. Test mobile application linking, real interruption recovery and route changes separately.
+- [x] Hosted Windows, macOS, Linux, wasm32, Android and iOS build checks passed at `4a52855`. [CI matrix](../.github/workflows/ci.yml) · [Run history](https://github.com/CaiZongyuan/speech-runtime/pull/12/checks)
+- [ ] Test mobile application linking, real interruption recovery and route changes.
 - [x] Synthetic tests cover 16 kHz capture conversion, 24 kHz source resampling, bounded SPSC queues, input overflow, output starvation, clock resets and device errors. [Audio tests](../crates/speech-audio/src/callback.rs)
 - [ ] Exercise real device selection, hotplug and discontinuity recovery. Confirm callback budgets during concurrent ASR, TTS and DSP work. Keep inference, allocation, locks and network I/O off the device callback.
 - [x] Optional Sonora 0.3.0 WebRTC AEC3 adapter, paired 10 ms capture and actual render blocks, timestamp mapping, discontinuity handling and a synthetic echo loop. [Audio implementation](AUDIO.md)
@@ -188,6 +189,7 @@ TinyASR's [Session](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3
 
 ## Tasks
 - [x] Pin TinyASR ABI 10, model assets, ownership, beam, thread and language controls. Tested runtime-loaded and optional linked C interfaces. [Adapter](ASR.md) · [C consumer](ASR-FFI.md)
+- [x] Provide bounded [asynchronous recognition events](ASR.md#read-ordered-events-asynchronously) with retryable input pressure, terminal delivery and decoder failure propagation. [Tests](../crates/speech-asr/tests/events.rs)
 - [x] Expose ordered partial, stable, replacement and end-of-utterance events through the SDK and JSONL CLI (`speech asr --file <wav>` or `speech asr --mic --language zh-Hans`). Preserve word join flags, timestamps and the raw transcript. Default recognition to `zh-Hans`, also offer `zh-Hant` and `en`, and start a new session on language change. Evaluate automatic language routing separately. [TinyASR language selection](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs#L89-L111) · [Model codes](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/index.html#L278-L294)
 - [x] Revision protocol: monotonic revisions with utterance/segment IDs, provisional replacement, append committed region, explicit document replacement; handle tinypar full Replace only before app-level submission or show a suggested replacement. Never silently modify already inserted external text. Unit-test duplicate/out-of-order events, pause, finish and cancel.
 - [ ] Combine explicit hotwords and approved context into a bounded selection with scores, expiry and provenance. TinyASR’s two context setters overwrite the same graph. Apply the selection once and test both sources together. Compare on/off, beam=1 vs beam>1, rare vs common and absent hotword precision. [Context setters](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/session.rs#L146-L163)
@@ -249,7 +251,7 @@ microphone → AEC/NS → 16k capture → ASR + fast VAD/EOU
 - [x] Fast path independent of the 320 ms ASR chunks. VAD or energy after AEC triggers a provisional pause. Use speech persistence and transcript evidence to distinguish a true interruption from a backchannel or cough. Bound the pause and resume from the render cursor on a false alarm.
 - [ ] Baseline policy B0: endpoint from TinyASR EOU + silence fallback and explicit thresholds, interrupt from fast VAD + confirmation; define WAIT, PREFILL (off by default for B0), COMMIT/RESPOND, PAUSE, RESUME, CANCEL/BARGE_IN, BACKCHANNEL. Log decision reason, confidence if available and version. Do not assume ASR EOU equals conversation EOT.
 - [ ] Orthogonal capture/turn/output states; unique generation and turn IDs. Capture remains live even when responder waits. Cancel generation and TTS concurrently, clear render buffer, reject stale tokens/PCM. Update context only with what was actually rendered plus explicit estimates/unknown.
-- [ ] `Responder` interface: streaming text delta, final/error/cancel, no provider required. Mock deterministic fixture responses; generic optional HTTP streaming adapter; Pi/Agent bridge intentionally external. Guard against duplicate response commits; speculative text drafts never execute state-changing tools.
+- [x] Exercise `Responder` with an offline mock and an optional streaming HTTP adapter. Test deltas, completion, errors, cancellation and stale work. Keep provider execution outside the turn policy. [Controller tests](LIVE.md#verify-without-devices-or-models) · [Loopback test](VALIDATION.md#recognition-and-synthesis)
 - [ ] Expose transcript, turn state, generated and rendered words, pause, resume and cancellation in the SDK event stream. Exercise the offline cascade through the CLI. The demos can inspect the same stream.
 - [ ] Comparator adapters: Euphon VAD-R (model card reports dual input, 20 ms), DuplexTurn Nano (upstream example 40 ms aligned user/agent frames). Pin exact ONNX graphs and runtime/thresholds; separate mono EOT from true two-channel barge/backchannel models. Explicitly verify supported heads, state inputs/outputs, actual playback flags, latency, and Chinese generalization. Call models continuously when required for state; disabling must not drop history silently.
 
@@ -317,6 +319,8 @@ Tracking issue: [#8](https://github.com/CaiZongyuan/speech-runtime/issues/8)
 ---
 
 ### 3.7 [M5] Cross-platform SDKs, browser/mobile feasibility and redistribution review
+
+The mobile SDK exposes timestamped PCM and streaming ASR through [Android JNI](ANDROID.md) and [Swift](IOS.md). OnePlus PHK110 tests cover native recognition and Java PCM. Java recognition ran on an Android 16 emulator. Physical iPhone and audio-route validation are pending. [Platform evidence](VALIDATION.md#android)
 
 Tracking issue: [#2](https://github.com/CaiZongyuan/speech-runtime/issues/2)
 

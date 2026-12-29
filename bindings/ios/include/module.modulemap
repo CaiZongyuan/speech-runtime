@@ -1,4 +1,5 @@
 module CSpeechRuntime {
+    header "speech_asr.h"
     header "speech_pcm.h"
     header "speech_scheduler.h"
     export *

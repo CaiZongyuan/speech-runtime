@@ -60,7 +60,7 @@ pub struct Resources {
     pub sessions: usize,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     Invalid(&'static str),
     UnsupportedLanguage,

@@ -9,6 +9,11 @@ use std::str::FromStr;
 mod session;
 pub use session::AsrSession;
 
+#[cfg(feature = "async-events")]
+mod events;
+#[cfg(feature = "async-events")]
+pub use events::{AsrDriver, AsrEvents, DeliveryError};
+
 #[cfg(all(feature = "tinyasr", not(target_family = "wasm")))]
 mod tinyasr;
 #[cfg(all(feature = "tinyasr", not(target_family = "wasm")))]
@@ -133,7 +138,7 @@ pub struct AsrEvent {
     pub stable_text: String,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum AsrError {
     #[error("invalid ASR input: {0}")]
     Invalid(&'static str),
