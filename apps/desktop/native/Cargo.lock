@@ -1959,6 +1959,7 @@ dependencies = [
 name = "speech-asr"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "libloading 0.9.1",
  "serde",
  "serde_json",

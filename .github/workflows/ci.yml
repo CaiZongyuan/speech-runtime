@@ -82,7 +82,7 @@ jobs:
         run: |
           compiler="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           archive=target/aarch64-linux-android/release/libspeech_ffi.a
-          javac --release 8 -Xlint:all -Werror -h target/jni -d target/jni bindings/android/src/main/java/org/speechruntime/HostPcmStream.java bindings/android/tests/PcmSmoke.java
+          "$JAVA_HOME_17_X64/bin/javac" --release 8 -Xlint:all -Werror -h target/jni -d target/jni bindings/android/src/main/java/org/speechruntime/HostPcmStream.java bindings/android/tests/PcmSmoke.java
           "$compiler" --target=aarch64-linux-android26 -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include crates/speech-ffi/tests/asr.c "$archive" -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/speech_asr
           "$compiler" --target=aarch64-linux-android26 -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include -Itarget/jni -fPIC -shared -Wl,--no-undefined,--exclude-libs,ALL bindings/android/src/main/c/speech_pcm_jni.c "$archive" -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/libspeech_pcm_jni.so
       - if: runner.os == 'macOS'
