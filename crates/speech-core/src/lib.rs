@@ -1,0 +1,33 @@
+//! Platform-independent speech contracts. Hosts supply clocks and audio.
+#![no_std]
+
+macro_rules! id {
+    ($name:ident) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[repr(transparent)]
+        pub struct $name(pub u64);
+    };
+}
+
+id!(SessionId);
+id!(UtteranceId);
+id!(TurnId);
+id!(GenerationId);
+id!(SegmentId);
+id!(ClockId);
+
+/// Generation numbers are local to a session. Never route output on the number alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RequestId {
+    pub session: SessionId,
+    pub generation: GenerationId,
+}
+
+impl RequestId {
+    pub const fn new(session: u64, generation: u64) -> Self {
+        Self {
+            session: SessionId(session),
+            generation: GenerationId(generation),
+        }
+    }
+}
