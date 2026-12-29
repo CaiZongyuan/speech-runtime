@@ -115,7 +115,8 @@ def provenance(args, env):
     hashes = {role: sha256(path) if path.is_file() else None for role, path in paths.items()}
     return {
         "runtime_commit": version("git", "rev-parse", "HEAD"),
-        "dirty": bool(version("git", "status", "--porcelain")),
+        "dirty": bool(version("git", "status", "--porcelain", "--", "Cargo.toml", "Cargo.lock", ".cargo",
+                              "crates", "benchmarks/tts", "models/neutts-mini-1.toml")),
         "cargo_lock_sha256": sha256(ROOT / "Cargo.lock"), "runner_sha256": sha256(Path(__file__)),
         "test_sha256": sha256(ROOT / "crates/speech-tts/tests/local_neutts.rs"),
         "corpus": CORPUS.name, "corpus_lf_sha256": CORPUS_SHA256,

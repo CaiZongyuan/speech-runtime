@@ -40,6 +40,7 @@ jobs:
           export SPEECH_TEST_PCM_LIBRARY="$PWD/target/debug/libspeech_ffi.so"
           SPEECH_TEST_CLI="$PWD/target/debug/speech" python3 -m unittest discover -s bindings/python/tests
           python3 -m unittest discover -s benchmarks/asr
+          python3 -m unittest discover -s benchmarks/tts
       - if: runner.os == 'Linux'
         name: Score the synthetic fixtures
         run: |
