@@ -1999,6 +1999,7 @@ dependencies = [
  "serde",
  "serde_json",
  "speech-runtime",
+ "windows",
 ]
 
 [[package]]

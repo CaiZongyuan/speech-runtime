@@ -6,18 +6,53 @@ import { ChevronDown, Mic, RefreshCw, Square, Volume2 } from "lucide-react"
 import { Button } from "./components/ui/button"
 import { Textarea } from "./components/ui/textarea"
 import { languages, type Labels, type Locale } from "./i18n"
-import type { useNative } from "./native"
+import { shortcutKeys, type useNative } from "./native"
 
 type Props = { native: ReturnType<typeof useNative>; t: Labels }
 
 export function Stop({ native, t }: Props) {
   const { operation } = native
   if (!operation || operation.type === "devices") return null
+  const label = operation.type === "shortcut" ? t.disableShortcut : operation.type === "capture" ? t.stop : t.stopPlayback
   return (
     <Button className="stop" disabled={operation.stopping} onClick={native.stop}>
       <Square fill="currentColor" />
-      {operation.stopping ? t.stopping : operation.type === "capture" ? t.stop : t.stopPlayback}
+      {operation.stopping ? t.stopping : label}
     </Button>
+  )
+}
+
+export function ShortcutStatus({ native, t }: Props) {
+  const { operation, options } = native
+  if (operation?.type !== "shortcut") return null
+  const state = operation.shortcut ?? "preparing"
+  const status = state === "preparing" || state === "listening" ? t[state] : t.shortcutStatus[state]
+  return <p role="status">Shift + {options.key} · {operation.stopping ? t.stopping : status}</p>
+}
+
+export function ShortcutSettings({ native, t }: Props) {
+  if (!native.shortcutAvailable) return null
+  const { operation, options, setOptions, shortcutDraft } = native
+  return (
+    <section className="shortcut">
+      <h2>{t.shortcut}</h2>
+      <p>{t.shortcutHint}</p>
+      <SegmentedControl
+        aria-label={t.shortcut} disabled={!!operation} value={options.key}
+        onValueChange={(key) => {
+          const chosen = shortcutKeys.find((candidate) => candidate === key)
+          if (chosen) setOptions({ ...options, key: chosen })
+        }}
+      >
+        {shortcutKeys.map((key) => <SegmentedControlItem value={key} key={key}>Shift + {key}</SegmentedControlItem>)}
+      </SegmentedControl>
+      {operation?.type === "shortcut" ? <ShortcutStatus native={native} t={t} /> : (
+        <Button disabled={!!operation || !!shortcutDraft} data-agent-confirm={t.shortcutHint} onClick={() => native.run("shortcut")}>
+          {t.enableShortcut}
+        </Button>
+      )}
+      {native.error && <p role="alert">{t.faults[native.error]}</p>}
+    </section>
   )
 }
 

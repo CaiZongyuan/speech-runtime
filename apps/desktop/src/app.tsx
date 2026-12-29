@@ -46,7 +46,7 @@ import { Textarea } from "./components/ui/textarea"
 import { intervals, labels, languages, preferenceKey, preferences, type Pace } from "./i18n"
 import { initial, observation, sessionReducer } from "./session"
 import { useNative } from "./native"
-import { DictionarySettings, SpeechControls, Stop } from "./speech-controls"
+import { DictionarySettings, ShortcutSettings, ShortcutStatus, SpeechControls, Stop } from "./speech-controls"
 import {
   eventName,
   InvalidTrace,
@@ -168,6 +168,7 @@ function Source() {
 
   return (
     <aside>
+      <ShortcutDraft />
       {window.nsh && (
         <SpeechControls
           native={native}
@@ -303,6 +304,26 @@ function PaceControl() {
   )
 }
 
+function ShortcutDraft() {
+  const { native, session, dispatch, t } = useStudio()
+  const text = native.shortcutDraft
+  if (!text) return null
+  return (
+    <section className="shortcut">
+      <h2>{t.shortcutDraft}</h2>
+      <p role="status">{t.reviewShortcut}</p>
+      <Textarea readOnly aria-label={t.shortcutDraft} value={text} spellCheck={false} />
+      <div className="line">
+        <Button size="sm" variant="outline" onClick={native.clearShortcutDraft}>{t.dismissShortcut}</Button>
+        <Button size="sm" disabled={session.submitted || !!native.operation} onClick={() => {
+          dispatch({ type: "edit", text: session.draft.text + text })
+          native.clearShortcutDraft()
+        }}>{t.appendShortcut}</Button>
+      </div>
+    </section>
+  )
+}
+
 function Settings() {
   const { t, prefs, setPrefs, storageError, native } = useStudio()
   return (
@@ -324,7 +345,11 @@ function Settings() {
       </SegmentedControl>
       <PaceControl />
       <p>{t.paceHint}</p>
-      {window.nsh && <DictionarySettings native={native} t={t} />}
+      {window.nsh && <>
+        <ShortcutSettings native={native} t={t} />
+        <ShortcutDraft />
+        <DictionarySettings native={native} t={t} />
+      </>}
       <h2>
         <ShieldCheck />
         {t.privacy}
@@ -339,6 +364,9 @@ function Transport() {
   const { session, t, dispatch, native } = useStudio()
   const { trace, running, cursor } = session
   const { operation, levels, submitted } = native
+  if (operation?.type === "shortcut") {
+    return <footer><ShortcutStatus native={native} t={t} /></footer>
+  }
   if (operation && operation.type !== "devices") {
     const capture = operation.type === "capture"
     const ready = capture ? operation.listening : !!submitted

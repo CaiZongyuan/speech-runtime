@@ -15,13 +15,15 @@ use std::{
 };
 
 mod recognition;
+#[cfg(all(windows, feature = "push-to-talk"))]
+mod shortcut;
 mod synthesis;
 #[cfg(test)]
 mod tests;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Terms {
     dictionary: String,
@@ -49,6 +51,13 @@ impl Terms {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Action {
     Devices {},
+    #[cfg(all(windows, feature = "push-to-talk"))]
+    Shortcut {
+        key: shortcut::Key,
+        language: String,
+        device: Option<u32>,
+        terms: Terms,
+    },
     Capture {
         language: String,
         device: Option<u32>,
@@ -90,6 +99,8 @@ struct Job {
 
 enum Output {
     Devices(Vec<DeviceInfo>),
+    #[cfg(all(windows, feature = "push-to-talk"))]
+    Draft(String),
     Finished,
     Stopped,
 }
@@ -103,6 +114,8 @@ struct Control {
 
 struct Progress {
     polled: Instant,
+    #[cfg(all(windows, feature = "push-to-talk"))]
+    shortcut: Option<shortcut::Status>,
     listening: bool,
     levels: VecDeque<f32>,
     jsonl: String,
@@ -116,6 +129,8 @@ impl Control {
             playback: OnceLock::new(),
             progress: Mutex::new(Progress {
                 polled: Instant::now(),
+                #[cfg(all(windows, feature = "push-to-talk"))]
+                shortcut: None,
                 listening: false,
                 levels: VecDeque::with_capacity(96),
                 jsonl: String::new(),
@@ -171,6 +186,19 @@ impl Host {
 
     fn dispatch(&mut self, id: u32, action: Action) -> Result<Value> {
         match action {
+            #[cfg(all(windows, feature = "push-to-talk"))]
+            Action::Shortcut {
+                key,
+                language,
+                device,
+                terms,
+            } => {
+                let language = language.parse().map_err(|_| "language")?;
+                let device = self.device(device, true)?;
+                self.start(id, move |control| {
+                    shortcut::run(control, key, language, device, terms)
+                })
+            }
             Action::Devices {} => self.start(id, |_| {
                 let devices = audio::devices().map_err(|_| "device")?;
                 if devices.len() > 256 || devices.iter().any(|d| d.name.len() > 1024) {
@@ -276,18 +304,21 @@ impl Host {
         }
         // Test completion before draining, so a concurrent final batch is never skipped.
         let finished = job.worker.is_finished();
-        let (jsonl, levels, listening) = {
-            let mut progress = control.progress.lock().map_err(|_| "worker")?;
-            progress.polled = Instant::now();
-            (
-                std::mem::take(&mut progress.jsonl),
-                progress.levels.drain(..).collect::<Vec<_>>(),
-                progress.listening,
-            )
-        };
+        let mut progress = control.progress.lock().map_err(|_| "worker")?;
+        progress.polled = Instant::now();
+        let jsonl = std::mem::take(&mut progress.jsonl);
+        let levels = progress.levels.drain(..).collect::<Vec<_>>();
+        let listening = progress.listening;
+        #[cfg(all(windows, feature = "push-to-talk"))]
+        let shortcut = progress.shortcut;
+        drop(progress);
         let mut result = json!({
             "job": id, "done": finished, "listening": listening, "jsonl": jsonl, "levels": levels,
         });
+        #[cfg(all(windows, feature = "push-to-talk"))]
+        if let Some(status) = shortcut {
+            result["shortcut"] = json!(status);
+        }
         if let Some(playback) = control.playback.get() {
             result["submitted"] = playback.submitted_source_frames().into();
         }
@@ -306,6 +337,8 @@ impl Host {
                     self.devices = devices;
                 }
                 Ok(Output::Stopped) => result["stopped"] = true.into(),
+                #[cfg(all(windows, feature = "push-to-talk"))]
+                Ok(Output::Draft(text)) => result["draft"] = text.into(),
                 Ok(Output::Finished) => {}
                 Err(reason) => result["fault"] = reason.into(),
             }

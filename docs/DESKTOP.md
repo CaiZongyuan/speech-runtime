@@ -62,6 +62,36 @@ In **Settings**, paste a [dictionary](../crates/speech-dictation/src/dictionary.
 
 Preview `嗯，不要把 rust 的 timeout 改成 50 ms` to see `不要把 Rust 的 timeout 改成 50 ms`. The recognition session takes up to 32 unique explicit hints. The synthesis worker applies pronunciation hints to its own copy. Dictionary input is limited to 256 KiB and cleanup and speech input to 64 KiB each, including expansions. Only interface language, recognition language and replay pace persist. Text, terms, devices and events are session-local.
 
+## Optional Windows push-to-talk
+
+Build the UI as above, then run the following headless checks in `apps/desktop/native`. The `push-to-talk` feature includes `shell`. The ordinary `shell` build omits the adapter and its Settings controls.
+
+```powershell
+cargo clippy --locked --features push-to-talk --all-targets -- -D warnings
+cargo test --locked --features push-to-talk
+cargo build --locked --features push-to-talk
+```
+
+For an authorized manual run, use `cargo run --locked --features push-to-talk` with the TinyASR setup above. The [Windows adapter](../apps/desktop/native/src/live/shortcut.rs) starts disabled on each launch and page reload. Registration, the chosen shortcut and any pending draft live only for the session.
+
+1. Select the microphone and recognition language in **Dictation**. Configure terms in **Settings**. Under **Windows push-to-talk**, choose Shift with F6, F7, F8 or F9 and select **Enable global shortcut**. The armed job reserves the host's single speech slot. Registration alone leaves the microphone closed. Use **Disable shortcut** in the header to cancel and release the slot.
+2. Place a collapsed caret in a test edit field. Hold the selected combination and wait for **Listening** on the non-activating overlay before speaking. One 16 kHz stream supplies the live waveform, provisional preview and recognition. Releasing either key ends capture and flushes the session. The shortcut always uses local Clean mode. Esc cancels the current attempt, including during finalization before dispatch.
+3. Only a successful final snapshot can be inserted. When verification fails or delivery is uncertain, registration ends and **Shortcut draft** appears in Settings and the sidebar. Check the destination before using the text. Select it manually or choose **Append to draft** for an undoable edit, then review and submit locally. A frozen submission blocks appending. Append or discard this pending text before enabling another shortcut.
+
+### Destination and lifecycle
+
+The worker registers one non-repeating `WM_HOTKEY`. During a hold it registers Esc and Shift+Esc temporarily, checks the held keys and Esc, and monitors the input desktop. A registration conflict fails closed. Esc, loss of the input desktop, the two-minute attempt limit, disarming, a disconnected page or shutdown invalidate the attempt. Model setup and synchronous inference can delay worker release. The bridge accepts a preset, device selection, language and terms. Windows owns key events and Rust owns the destination, recognition snapshots and single insertion attempt.
+
+The [destination checks](../apps/desktop/native/src/live/shortcut/target.rs) require the same foreground window, GUI thread, process, focused child HWND and UI Automation element at press and delivery. Only visible, enabled, unmasked, writable Unicode Win32 `Edit` controls in another process qualify. A UI Automation password indication blocks the attempt. Focus checks and accessibility change notifications scoped to the original GUI thread invalidate the destination even if focus returns. Unsupported providers, browser fields, rich editors, selections, changed offsets or styles, insufficient capacity, control characters and cleanup fallback keep the text for review.
+
+The adapter uses field metadata, length and selection offsets. It sends at most one undoable `EM_REPLACESEL` to the original HWND and checks the resulting length. It never reads field contents, moves focus, synthesizes keystrokes, writes the clipboard or retries a timeout. Windows exposes separate verification and dispatch operations. The target may change between them, and a timeout may still mean the field received text. The draft prompt therefore asks the user to check the destination first.
+
+### Verification scope
+
+Windows x64 compilation, linking and headless tests passed with the toolchain below. [Synthetic hold tests](../apps/desktop/native/src/live/shortcut/tests.rs) use the shared [recognition trace](../apps/desktop/src/test/recognition-v1.jsonl), a fake surface and an in-memory sink. The release case observes partial, commit, replacement and final rows and accepts one cleaned final. The Escape and shutdown cases accept zero sends even with a late final. [React bridge tests](../apps/desktop/src/test/native.test.tsx) use jsdom and a simulated NSH transport.
+
+Physical shortcut registration, release order, lock and resume, overlay focus and DPI, microphone and inference timing, UI Automation provider behavior, field delivery, clipboard preservation and shutdown during a real hold remain pending. Use disposable fields and synthetic text for those checks. Include a focus round trip, a protected field, an existing selection and cancellation during the final flush.
+
 ## Try a trace
 
 - **Open JSONL** accepts a local UTF-8 `.jsonl` or `.ndjson` file. The viewer limits each file to 2 MiB, 4,096 records and 64 KiB per line. A rejected load preserves the current session. Use **Settings** for English, Simplified Chinese or Traditional Chinese and adjust the presentation interval. The interval controls inspection speed. Original observation times remain in the trace.
