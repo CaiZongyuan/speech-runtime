@@ -1,0 +1,23 @@
+[package]
+name = "speech-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+native = ["dep:cpal", "dep:hound", "dep:rtrb", "dep:rubato", "dep:serde", "dep:tempfile", "dep:thiserror"]
+
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+cpal = { version = "=0.18.2", optional = true }
+hound = { version = "=3.5.1", optional = true }
+rtrb = { version = "=0.4.1", optional = true }
+rubato = { version = "=0.16.2", default-features = false, optional = true }
+serde = { workspace = true, optional = true }
+tempfile = { version = "=3.27.0", default-features = false, optional = true }
+thiserror = { version = "=2.0.27", optional = true }
+
+[lints]
+workspace = true
