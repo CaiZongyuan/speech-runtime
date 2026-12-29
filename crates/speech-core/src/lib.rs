@@ -1,6 +1,12 @@
 //! Platform-independent speech contracts. Hosts supply clocks and audio.
 #![no_std]
 
+mod audio;
+mod stream;
+
+pub use audio::{AudioFormat, AudioFrame, FrameError, FramePosition, Pcm, SampleFormat};
+pub use stream::{AudioFault, HostAudioStream, StreamError, StreamState, SuspendReason};
+
 macro_rules! id {
     ($name:ident) => {
         #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
