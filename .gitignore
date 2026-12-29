@@ -1,0 +1,40 @@
+# Rust / build output
+/target/
+**/target/
+**/build/
+/dist/
+node_modules/
+
+# Local configuration & credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Never commit downloaded model weights or gated assets
+/models/cache/
+/models/weights/
+*.gguf
+*.tzf
+*.mtv
+*.onnx
+*.safetensors
+
+# Local recordings, traces and per-run data (publish only reviewed licensed fixtures)
+/recordings/
+/local-data/
+/runs/
+/lab/runs/
+/benchmarks/cache/
+/benchmarks/results/local/
+*.wav
+*.flac
+*.pcm
+*.mp3
+*.m4a
+
+# Python analysis environment
+.venv/
+__pycache__/
+.pytest_cache/

@@ -1,0 +1,63 @@
+# Speech Runtime
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+**基于 Rust 的轻量、高性能、跨平台、本地优先流式语音基础设施。**
+
+Speech Runtime 面向桌面应用、移动端、浏览器及任意 Agent Runtime，提供可复用的低延迟语音识别、语音合成和全双工交互。通过可替换的语音模型、明确的实时交互策略，以及离线 Heuristic Learning 实验闭环，逐步提高系统的准确率、交互质量和计算效率。
+
+> **状态：规划与实现前阶段。** 当前仓库提供详细开发规范和 Issue，尚未声称已经完成运行时、性能实测或平台验证。
+
+## 首期场景
+
+- **智能流式语音输入**：实时临时文字、二次解码与修订、动态上下文热词、保守文本整理和用户可控提交。
+- **流式 TTS**：低延迟 PCM、词级时间戳、可靠取消；建立中文模式英文读音的独立评估。
+- **全双工语音**：持续收听、回声消除、话轮判断、打断及可替换流式 Responder。
+
+## 架构
+
+```mermaid
+flowchart LR
+    Mic[麦克风] --> Audio[音频 I/O + DSP / AEC]
+    Audio --> ASR[流式 ASR]
+    Audio --> Policy[交互策略]
+    ASR --> Dictation[文本修订及优化]
+    ASR --> Policy
+    Policy <--> LLM[Responder 接口]
+    LLM --> Seg[文本分段]
+    Seg --> TTS[流式 TTS]
+    TTS --> Render[播放队列]
+    Render --> Speaker[扬声器]
+    Render -. 实际播放参考 .-> Audio
+    ASR -. 事件 .-> Lab[Benchmark / 回放 / HL]
+    Policy -. 事件 .-> Lab
+    Render -. 时序 .-> Lab
+```
+
+首期候选：TinyASR、NeuTTS Mini 1、CPAL、WebRTC APM、Euphon VAD-R、DuplexTurn。原生基线不强制依赖 Python；模型引擎独立可选、版本锁定。
+
+## 开发计划
+
+- [完整开发计划（中文）](docs/PLAN.zh-CN.md)
+- [Full engineering plan (English)](docs/PLAN.md)
+- [主 Roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1)
+
+| Issue | 工作包 |
+| --- | --- |
+| [#7](https://github.com/CaiZongyuan/speech-runtime/issues/7) | Rust 核心、音频 I/O、模型 Manifest 与 CI |
+| [#3](https://github.com/CaiZongyuan/speech-runtime/issues/3) | 流式 ASR 与智能语音输入基线 |
+| [#6](https://github.com/CaiZongyuan/speech-runtime/issues/6) | 可取消流式 TTS 与中英混读 |
+| [#4](https://github.com/CaiZongyuan/speech-runtime/issues/4) | 异步全双工级联及话轮模型对比 |
+| [#5](https://github.com/CaiZongyuan/speech-runtime/issues/5) | Benchmark、Trace、确定性 Replay |
+| [#8](https://github.com/CaiZongyuan/speech-runtime/issues/8) | Heuristic Learning 候选算法与独立评估 |
+| [#2](https://github.com/CaiZongyuan/speech-runtime/issues/2) | 跨平台 SDK、手机/浏览器验证、授权审查 |
+
+先运行核心音频、ASR、TTS，再运行全双工级联并冻结 B0；之后才做算法优化。跨平台边界从第一天设计，实际支持以真机验证为准。
+
+## Heuristic Learning
+
+受 [Beating Neural Nets with Code](https://trinkle23897.github.io/beating-neural-nets/) 启发：让 Coding Agent 离线提出、实现和测试可版本化的启发式算法，独立评价器通过固定 Benchmark、时序回放、留出集、质量约束、人工审查和回滚机制筛选改进。实时运行时不自行修改代码。
+
+## 范围与授权
+
+v0.1 不训练新模型，不构建完整 Agent 产品，也不预先承诺所有平台功能一致。音频与私人转录默认留在本地，科研采集需要授权。项目自身许可证待所有者确认；第三方模型/代码、权重、声音和数据各自遵守原许可证。TinyASR GPL 和 NeuTTS 条件式许可在分发前必须审查；仓库不打包模型权重。
