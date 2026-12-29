@@ -60,11 +60,14 @@ use speech_asr::{AsrEngine, AsrError, Language, SessionConfig, TinyAsr};
 
 fn recognize(dir: &std::path::Path, pcm: &[f32]) -> Result<String, AsrError> {
     let engine = TinyAsr::load(dir, Language::ZhHans, 1)?;
-    let mut session = engine.create_session(SessionConfig {
+    let inputs = SessionConfig {
         hotwords: vec!["PyTorch".into()],
         context: vec!["Zipformer".into()],
+        context_until_frame: Some(16_000),
         ..SessionConfig::default()
-    })?;
+    };
+    let selection = inputs.select_context(&[])?;
+    let mut session = engine.create_session(selection.session_config())?;
     for chunk in pcm.chunks(640) {
         for event in session.push(chunk)? {
             // Consume the typed event here. Serialize to JSONL only on request.
@@ -80,9 +83,38 @@ fn recognize(dir: &std::path::Path, pcm: &[f32]) -> Result<String, AsrError> {
 - A model registry admits four sessions per loaded handle. Each decoder holds a call lease through native destruction and can outlive the engine handle. The declared 512 MiB reservation is a planning budget. Peak memory measurement is pending. Session IDs are registry-local. Android keeps the engine code mapped until process exit so that thread-local destructors remain callable after model release.
 - An uncommitted recognition window is capped at 120 seconds, or 7.68 MB of mono float input before allocator overhead. This bounds the silence retained by the pinned engine. When the next push would cross the cap, finish the current session and retry the unaccepted input with a new session. Use shorter pushes for long files.
 - Use `push` for contiguous samples or `push_audio` with a timestamped `speech_core::AudioFrame`. Accept finite samples within [-1, 1]. Small or irregular blocks pass through immediately. The wrapper slices large input into at most 5,120 samples per decoder call. Validation failures preserve the cursor for retry. Start a fresh session after lost audio. Sessions allow one hour of samples, a 1 MiB transcript and 16 MiB of batched event headers and text snapshots per push. Decoder and transcript errors close the stream. Use short pushes to bound latency and memory.
-- The single C context call puts explicit hotwords in title text (weight 2) and approved text in the description (weight 1). Both sources accept up to 32 entries and 4,096 input bytes each. A session-relative `context_until_frame` drops approved text and rebuilds the graph with hotwords alone. The score defaults to 1.3. The upstream extractor selects at most 32 candidates, filters short and single-token terms, and can split phrases. Bias applies to full-context beam search above width 1. The public C ABI exposes text extraction. [Context extraction](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/context.rs)
 - Each serializable event carries a per-session sequence, segment, revision, sample-derived source boundary, session-relative observation time in ns, raw and stable text. A synchronous batch shares an observation timestamp. Word offsets are seconds and `join` suppresses a preceding space. `partial` replaces the provisional suffix with `open` followed by `tail`. `commit` appends words once and clears the prior suffix. `replace` revises the complete raw recognition at finish. Keep submitted host text in a detached `Transcript::draft().submit()` snapshot. An `eou` reports a pause probability without a revision or a dialogue decision.
 - `pause` stops input until `resume`. `finish` drains the residual samples and emits one `final`. `cancel` discards provisional text, drops the decoder without flushing and emits one `cancelled`. Cancellation takes effect between synchronous calls. The caller owns any events already returned.
+
+## Select hotwords and approved context
+
+Call `inputs.select_context(&dictionary.asr_hints(project))` or pass `&[]` to omit dictionary hints. The CLI uses this selection for `asr`, `cascade` and `talk`. Hosts that already select their own inputs can pass `SessionConfig` directly to `create_session`. [Public API tests](../crates/speech-asr/tests/context.rs) · [Dictionary scopes](DICTATION.md)
+
+- The selector fills 32 slots in order from explicit `--hotword` values, scoped dictionary ASR hints, then host-approved `--context` values. Each list retains its input order. The first exact, case-sensitive match after trimming wins. It skips a hint that cannot fit and continues with the next one.
+- Explicit hotwords and approved text each accept up to 32 inputs and 4,096 UTF-8 bytes before trimming. The dictionary input accepts up to 4,096 hints and 256 KiB. Selected dictionary hints share the hotword byte budget. Empty, whitespace-only and NUL-containing inputs fail validation, even if they would be omitted.
+- `--context-score` sets one finite graph score in `(0, 8]`, default `1.3`. `--context-until-frame` is an exclusive offset in 16 kHz session frames, from 0 through 57,600,000 (one hour). Zero expires approved text immediately. Omitting the flag keeps it for the session. The decoder splits a crossing PCM block at the boundary and rebuilds the graph with just the session hotwords, including dictionary hints.
+- `selection.entries_at(frame)` exposes each active input's text, source and zero-based index within that source. The dictionary index refers to the scoped `asr_hints` result. Serializing the selection omits text. `--context-report` writes that JSON to stderr before model loading, leaving stdout for recognition events. `duplicates` counts repeats of selected inputs, `limited` counts skipped inputs over budget and `expired` counts approved inputs already expired at frame zero.
+
+TinyASR receives both fields together through `tinyasr_session_set_context`, with title weight 2 for hotwords and description weight 1 for approved text. The report describes the SDK inputs. The engine independently extracts up to 32 phrases, can split text and filters short or single-token paths. Bias applies during full-context beam search above width 1. [Upstream context extraction](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/context.rs)
+
+Run the first two checks without models. For the file probe, use the local library and assets above with an English WAV.
+
+```sh
+cargo test --locked -p speech-asr --no-default-features --test context
+cargo test --locked -p speech-cli --features tinyasr recognition::tests
+cargo build --locked -p speech-cli --features tinyasr
+target/debug/speech asr --file context.wav --language en --verbatim --beam 4 --hotword PyTorch --hotword computer --context Zipformer --context PyTorch --context-score 2.5 --context-until-frame 64000 --context-report
+```
+
+The selection report for that command is reproducible before inference.
+
+```json
+{"beam":4,"context_score":2.5,"context_until_frame":64000,"entries":[{"source":"hotword","source_index":0},{"source":"hotword","source_index":1},{"source":"approved","source_index":0}],"duplicates":1,"limited":0,"expired":0}
+```
+
+On Windows 11 x64 with an Intel Core i7-12700H, Microsoft Zira Desktop synthesized “We tested PyTorch on a new computer.” into 47,200 mono 16 kHz frames using `System.Speech` and `SetOutputToWaveFile` with the format below. The WAV SHA-256 was `36821a78a1b345cccb2fd47131ae4de51f3a81cea19e9f328c1ce87bcf2afa85`.
+
+With the pinned native engine and one CPU thread, all four runs (beam 1 and 4, each with the flags above and again omitting all hotword and context flags) returned the same correct final text. The two runs with context had zero insertions of the absent term “Zipformer”. A separate 500 ms silence probe with expiry at frame 700 ended with empty text. Held-out recall and false insertion rates remain open.
 
 ## Read ordered events asynchronously
 
