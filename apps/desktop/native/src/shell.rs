@@ -34,6 +34,15 @@ fn resource(url: &str) -> Option<(&'static str, &'static [u8])> {
         "" | "index.html" | "developer/events" | "settings" => Some(("text/html", index())),
         "app.js" => Some(("text/javascript", include_bytes!("../../dist/app.js"))),
         "index.css" => Some(("text/css", include_bytes!("../../dist/index.css"))),
+        "licenses.txt" => Some((
+            "text/plain; charset=utf-8",
+            concat!(
+                include_str!("../../THIRD_PARTY_NOTICES.md"),
+                "\n\n",
+                include_str!("../../dist/dependencies.md")
+            )
+            .as_bytes(),
+        )),
         "inter-latin-wght-normal.woff2" => Some((
             "font/woff2",
             include_bytes!("../../dist/inter-latin-wght-normal.woff2"),

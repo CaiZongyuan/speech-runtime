@@ -40,6 +40,8 @@ For browser development run `npm run dev` from `apps/desktop` and open Vite’s 
 
 ## Native speech setup
 
+The Windows bundle includes [component and font notices](../apps/desktop/THIRD_PARTY_NOTICES.md) and Vite's dependency license report at `app-assets://app/licenses.txt`. Review the exact native dependencies and engine assets separately for any release.
+
 Configure the environment of the executable before launch. Use absolute paths and trusted local builds. The host reads installed assets on demand. Starting the window, reviewing a trace and requesting cleanup require no model installation.
 
 - **Speech to text** uses the [TinyASR setup](ASR.md#build-the-pinned-native-engine). Set `SPEECH_TINYASR_MODELS` to the directory containing the selected language pack, Silero VAD and TinyPar. For dynamic loading set `SPEECH_TINYASR_LIBRARY` to the trusted ABI 10 library. The SDK verifies model bytes using the embedded lock. The host uses one inference thread and the default beam of four.
