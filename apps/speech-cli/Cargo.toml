@@ -14,6 +14,7 @@ path = "src/main.rs"
 native = ["speech-runtime/native"]
 tinyasr = ["native", "speech-runtime/tinyasr"]
 engines = ["tinyasr", "neutts", "apm"]
+fetch = ["dep:ureq", "dep:flate2", "dep:tempfile"]
 apm = ["native", "speech-runtime/apm"]
 neutts = ["speech-runtime/neutts", "dep:hound", "dep:tempfile"]
 http-responder = ["speech-runtime/http-responder"]
@@ -26,6 +27,8 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+ureq = { version = "=3.1.4", default-features = false, features = ["rustls"], optional = true }
+flate2 = { version = "=1.2.0", optional = true }
 hound = { version = "=3.5.1", optional = true }
 tempfile = { version = "=3.27.0", default-features = false, optional = true }
 speech-models = { workspace = true, features = ["manifest"] }

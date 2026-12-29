@@ -1,9 +1,21 @@
+#[cfg(all(
+    feature = "engines",
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
+))]
+mod cascade;
 mod conversation;
 #[cfg(all(
     feature = "native",
     any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 mod desktop;
+#[cfg(all(feature = "fetch", not(target_family = "wasm")))]
+mod fetch;
+#[cfg(all(
+    feature = "engines",
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
+))]
+mod live;
 #[cfg(all(
     feature = "tinyasr",
     any(target_os = "windows", target_os = "linux", target_os = "macos")
@@ -62,6 +74,18 @@ enum Command {
     },
     /// Simulate a two-turn conversation including a false pause and a real interruption.
     Duplex,
+    /// Transcribe a WAV and synthesize one local streaming reply into a new WAV.
+    #[cfg(all(
+        feature = "engines",
+        any(target_os = "windows", target_os = "linux", target_os = "macos")
+    ))]
+    Cascade(cascade::Cascade),
+    /// Run a time-limited microphone conversation with echo processing and cancellable playback.
+    #[cfg(all(
+        feature = "engines",
+        any(target_os = "windows", target_os = "linux", target_os = "macos")
+    ))]
+    Talk(live::Talk),
     /// Score recorded observations against a pinned dataset manifest.
     Bench {
         kind: String,
@@ -93,6 +117,9 @@ enum Command {
 enum ModelAction {
     List,
     Verify,
+    /// Install verified public TinyASR assets from the pinned manifest.
+    #[cfg(feature = "fetch")]
+    Fetch,
 }
 
 #[derive(Args, Default)]
@@ -131,25 +158,40 @@ fn run(command: Command) -> Result<()> {
         Command::Conformance { trace: path } => print_json(&trace::conformance(path.as_deref())?),
         Command::Replay { trace: path } => print_json(&trace::replay(&path)?),
         #[cfg(not(target_family = "wasm"))]
-        Command::Models { action, manifest } => {
-            let manifest = speech_models::manifest::Manifest::read(manifest)?;
-            match action {
-                ModelAction::List => print_json(&manifest.models()),
-                ModelAction::Verify => {
-                    manifest.verify()?;
-                    let verified: Vec<_> = manifest.models().iter().map(|m| &m.id).collect();
-                    print_json(&serde_json::json!({"verified":verified}))
-                }
+        Command::Models { action, manifest } => match action {
+            #[cfg(feature = "fetch")]
+            ModelAction::Fetch => fetch::install(&manifest),
+            ModelAction::List => {
+                print_json(&speech_models::manifest::Manifest::read(manifest)?.models())
             }
-        }
+            ModelAction::Verify => {
+                let manifest = speech_models::manifest::Manifest::read(manifest)?;
+                manifest.verify()?;
+                let verified: Vec<_> = manifest.models().iter().map(|m| &m.id).collect();
+                print_json(&serde_json::json!({"verified":verified}))
+            }
+        },
         Command::Clean { text, terms } => {
             let dict = terms.load()?;
             let project = terms.project.as_deref();
-            print_json(
-                &serde_json::json!({"raw":text,"clean":dict.clean(&text,project)?,"spoken":dict.spoken_input(&text,project)?,"hints":dict.asr_hints(project)}),
-            )
+            print_json(&serde_json::json!({
+                "raw": text,
+                "clean": dict.clean(&text, project)?,
+                "spoken": dict.spoken_input(&text, project)?,
+                "hints": dict.asr_hints(project),
+            }))
         }
         Command::Duplex => conversation::simulate(),
+        #[cfg(all(
+            feature = "engines",
+            any(target_os = "windows", target_os = "linux", target_os = "macos")
+        ))]
+        Command::Cascade(args) => cascade::run(args),
+        #[cfg(all(
+            feature = "engines",
+            any(target_os = "windows", target_os = "linux", target_os = "macos")
+        ))]
+        Command::Talk(args) => live::run(args),
         Command::Bench {
             kind,
             manifest,

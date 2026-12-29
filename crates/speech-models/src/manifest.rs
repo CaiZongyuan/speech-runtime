@@ -108,7 +108,16 @@ impl Manifest {
         };
         let absolute = path.canonicalize().map_err(io_error)?;
         let text = fs::read_to_string(&absolute).map_err(io_error)?;
-        let lock: LockFile = toml::from_str(&text).map_err(ManifestError::Parse)?;
+        Self::parse(&text, absolute.parent().unwrap())
+    }
+
+    /// Parse the exact lock supplied by the caller and resolve assets beneath root.
+    pub fn parse(text: &str, root: &Path) -> Result<Self, ManifestError> {
+        let root = root.canonicalize().map_err(|source| ManifestError::Io {
+            path: root.to_owned(),
+            source,
+        })?;
+        let lock: LockFile = toml::from_str(text).map_err(ManifestError::Parse)?;
         if lock.schema_version != 1 || lock.models.is_empty() {
             return Err(ManifestError::Invalid(
                 "expected schema version 1 and at least one model".into(),
@@ -125,7 +134,7 @@ impl Manifest {
             model.validate()?;
         }
         Ok(Self {
-            root: absolute.parent().unwrap().to_owned(),
+            root,
             models: lock.models,
         })
     }
@@ -220,7 +229,16 @@ impl Asset {
                 self.path
             )));
         }
-        let file = File::open(&resolved).map_err(io_error)?;
+        self.verify_file(&resolved)
+    }
+
+    /// Check staged bytes before making them visible to a session.
+    pub fn verify_file(&self, path: &Path) -> Result<(), ManifestError> {
+        let io_error = |source| ManifestError::Io {
+            path: path.to_owned(),
+            source,
+        };
+        let file = File::open(path).map_err(io_error)?;
         let length = file.metadata().map_err(io_error)?.len();
         self.check_size(length)?;
         let mut input = file.take(length.saturating_add(1));

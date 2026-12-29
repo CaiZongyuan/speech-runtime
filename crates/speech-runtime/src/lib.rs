@@ -1,5 +1,6 @@
 //! Public, host-driven speech runtime.
 pub mod duplex;
+pub mod reply;
 pub mod responder;
 mod scheduler;
 mod ticket;

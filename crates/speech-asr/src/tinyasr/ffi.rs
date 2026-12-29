@@ -14,10 +14,21 @@ fn library() -> Result<libloading::Library, ModelError> {
         .ok_or(ModelError::Invalid(
             "SPEECH_TINYASR_LIBRARY must point to an absolute, trusted TinyASR library",
         ))?;
-    // SAFETY: the embedding process configures trusted native code, like the system
-    // loader path. Model data, manifests and recognition inputs cannot select a library.
-    unsafe { libloading::Library::new(&path) }
-        .map_err(|err| ModelError::Load(format!("{}: {err}", path.display())))
+    #[cfg(target_os = "android")]
+    // SAFETY: the embedding process selects this trusted library. Bionic may
+    // call its thread-local destructors after the last model is destroyed.
+    // Keep code mapped until process exit, while freeing model memory normally.
+    let loaded = unsafe {
+        libloading::os::unix::Library::open(
+            Some(&path),
+            libc::RTLD_NOW | libc::RTLD_LOCAL | libc::RTLD_NODELETE,
+        )
+    }
+    .map(libloading::Library::from);
+    #[cfg(not(target_os = "android"))]
+    // SAFETY: only process configuration selects the trusted native library.
+    let loaded = unsafe { libloading::Library::new(&path) };
+    loaded.map_err(|err| ModelError::Load(format!("{}: {err}", path.display())))
 }
 
 // Describe the ABI once so the optional static route and dynamic loader cannot drift.
