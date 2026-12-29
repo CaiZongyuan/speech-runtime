@@ -1,0 +1,15 @@
+id	language	category	target	intended_reading	text
+zh-hello	zh	word	hello	hello	请说 hello 然后继续。
+zh-transformer	zh	word	transformer	transformer	这个 transformer 可以处理长文本。
+zh-api	zh	spell	API	A P I	请检查 API 的响应。
+zh-gpu	zh	spell	GPU	G P U	我们用 GPU 加速推理。
+zh-pytorch	zh	mixed_case	PyTorch	pie torch	我用 PyTorch 验证这个想法。
+zh-alphafold	zh	mixed_case	AlphaFold	alpha fold	请介绍 AlphaFold 的用途。
+zh-dose	zh	unit	5 mg/mL	每毫升五毫克	浓度为 5 mg/mL。
+zh-version	zh	version	v2.1	V 二点一	更新到 v2.1 再试一次。
+zh-id	zh	identifier	getUserID	get user I D	请调用 getUserID 获取编号。
+zh-name	zh	name	Ada Lovelace	AY duh LOVE lace	你读过 Ada Lovelace 的笔记吗？
+en-hello	en	word	hello	hello	Say hello and continue.
+en-transformer	en	word	transformer	transformer	This transformer handles long text.
+en-api	en	spell	API	A P I	Check the API response.
+en-measure	en	unit	5 mg/mL	five milligrams per milliliter	The concentration is 5 mg/mL.

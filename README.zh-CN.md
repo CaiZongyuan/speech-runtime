@@ -4,9 +4,9 @@
 
 **基于 Rust 的轻量、高性能、跨平台、本地优先流式语音基础设施。**
 
-项目的核心交付是**可嵌入的 Rust 语音运行时与 SDK**。应用可按需接入流式识别、语音合成和全双工交互。运行时将提供可替换的引擎、可确定性回放的交互策略和可复现的基准评估。
+**可嵌入的 Rust SDK** 提供独立的流式识别、听写、语音合成和全双工控制。应用可以传入带时间戳的 PCM，在自己的工作线程上驱动会话。设备适配器、模型引擎和网络回复服务均可按需启用。
 
-> **M0 开发中。** 已实现宿主 PCM 借用、转写快照、有界调度、送播回执、模型生命周期和确定性回放。语音模型推理、实时回声消除和全双工级联待接入。[首个 M0 用例](docs/CORE.zh-CN.md#首个一致性用例)
+> **开发版。** Windows 已跑通本地 TinyASR、NeuTTS 及 WAV 到 WAV 级联。Android ARM64 真机已运行 C 识别接口和 Java/JNI 生命周期测试。现场声学表现、真人听测和 B0 冻结仍待完成。[验证证据与限制](docs/VALIDATION.md)
 
 ## 运行 M0 检查
 
@@ -23,7 +23,25 @@ cargo run --locked -p speech-cli -- models verify
 
 桌面音频按需启用。运行 `cargo run --locked -p speech-cli --features native -- devices` 枚举设备。同一特性提供 `record` 和 `play`。Linux 需要 ALSA 开发头文件。[桌面音频](docs/AUDIO.md)
 
-**Android 和 iOS** 宿主通过 `HostAudioStream` 传入交错 PCM，并显式通知中断、路由变化和恢复。实验性 C 静态库封装这一接口。[移动端集成](docs/MOBILE.md) · [C 头文件](crates/speech-ffi/include/speech_pcm.h)
+## 运行流式语音
+
+默认构建无需权重。先运行确定性双话轮用例，再按[识别引擎](docs/ASR.md)和[合成引擎](docs/TTS.md)说明配置可选能力。TinyASR 下载命令由用户主动执行，安装两套公开语言模型和辅助资产。NeuTTS 使用单独授权的本地文件。每次合成选用新输出路径。
+
+```sh
+cargo run --locked -p speech-cli -- duplex
+cargo build --release --locked -p speech-cli --features engines,fetch
+target/release/speech models fetch --manifest models/tinyasr.toml
+target/release/speech asr --file input.wav --language zh-Hans
+target/release/speech tts --text "你好，欢迎使用本地语音。" --lang zh --output sample.wav
+target/release/speech cascade --file sample.wav --reply "已收到。" --output reply.wav
+```
+
+`cascade` 对单个文件执行离线回复流程。[实时宿主](docs/LIVE.md)需要显式传入 `talk --mic` 才启用持续采播。[听写 API](docs/DICTATION.md) 支持手改保护和分作用域词典。[评估工具](docs/EVALUATION.md)可对已记录的观测独立评分。
+
+## 嵌入 SDK
+
+- [Android JNI 与 iOS Swift](docs/MOBILE.md) · [C 流式识别](docs/ASR-FFI.md) · [C 调度接口](crates/speech-ffi/README.md)
+- [浏览器 Worker 与 Node.js](docs/WEB.md) · [Python](bindings/python/README.md) · [NSH 开发宿主](docs/DESKTOP.md)
 
 ## 首期场景
 

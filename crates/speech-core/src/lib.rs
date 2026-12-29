@@ -6,6 +6,7 @@ extern crate alloc;
 mod audio;
 mod stream;
 mod transcript;
+pub mod turn;
 
 pub use audio::{AudioFormat, AudioFrame, FrameError, FramePosition, Pcm, SampleFormat};
 pub use stream::{AudioFault, HostAudioStream, StreamError, StreamState, SuspendReason};

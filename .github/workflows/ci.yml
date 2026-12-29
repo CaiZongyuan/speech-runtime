@@ -1,5 +1,8 @@
 name: Speech runtime
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
@@ -26,27 +29,55 @@ jobs:
       - run: cargo test --workspace --all-features --locked
       - run: cargo run --locked -p speech-cli -- models verify
       - run: cargo run --locked -p speech-cli -- replay --trace benchmarks/fixtures/cancellation-v1.jsonl
+      - run: cargo run --locked -p speech-cli -- duplex
+      - if: runner.os == 'Linux'
+        name: Exercise the offline Python SDK and corpus validation
+        env:
+          PYTHONPATH: bindings/python/src
+        run: |
+          cargo build --locked -p speech-cli --features tinyasr
+          cargo rustc --locked -p speech-ffi --lib --crate-type cdylib
+          export SPEECH_TEST_PCM_LIBRARY="$PWD/target/debug/libspeech_ffi.so"
+          SPEECH_TEST_CLI="$PWD/target/debug/speech" python3 -m unittest discover -s bindings/python/tests
+          python3 -m unittest discover -s benchmarks/asr
+      - if: runner.os == 'Linux'
+        name: Score the synthetic fixtures
+        run: |
+          cargo run --locked -p speech-cli -- bench asr --manifest benchmarks/evaluation/asr.json --out runs/asr
+          cargo run --locked -p speech-cli -- bench asr --manifest benchmarks/evaluation/asr-candidate.json --out runs/other
+          cargo run --locked -p speech-cli -- compare --baseline runs/asr --candidate runs/other
+          cargo run --locked -p speech-cli -- bench tts --manifest benchmarks/evaluation/tts.json --out runs/tts
+          cargo run --locked -p speech-cli -- bench duplex --manifest benchmarks/evaluation/duplex.json --out runs/duplex
       - if: runner.os == 'Linux'
         name: Link and run the host PCM C probe
         run: |
           cargo build --locked -p speech-ffi
           cc -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include crates/speech-ffi/tests/smoke.c target/debug/libspeech_ffi.a -ldl -lpthread -lm -o target/debug/speech_pcm_smoke
           target/debug/speech_pcm_smoke
+          cc -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include crates/speech-ffi/tests/conformance.c target/debug/libspeech_ffi.a -ldl -lpthread -lm -o target/debug/speech_conformance
+          target/debug/speech_conformance benchmarks/fixtures/cancellation-v1.jsonl
 
   portable:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, target: wasm32-unknown-unknown, package: speech-runtime}
+          - {os: ubuntu-latest, target: wasm32-unknown-unknown, package: speech-wasm}
           - {os: ubuntu-latest, target: aarch64-linux-android, package: speech-ffi}
-          - {os: macos-latest, target: aarch64-apple-ios, package: speech-ffi}
-          - {os: macos-latest, target: aarch64-apple-ios-sim, package: speech-ffi}
+          # Both iOS targets cross-link ARM64. Keep the native macOS suite on Apple Silicon.
+          - {os: macos-15-intel, target: aarch64-apple-ios, package: speech-ffi}
+          - {os: macos-15-intel, target: aarch64-apple-ios-sim, package: speech-ffi}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6.0.2
       - run: rustup toolchain install 1.98.0 --profile minimal --target ${{ matrix.target }} --no-self-update
       - run: cargo build --locked --release -p ${{ matrix.package }} --target ${{ matrix.target }}
+      - if: matrix.target == 'wasm32-unknown-unknown'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.18.0'
+      - if: matrix.target == 'wasm32-unknown-unknown'
+        run: node --test bindings/web/runtime.test.mjs bindings/web/browser.test.mjs
       - if: matrix.target == 'aarch64-linux-android'
         name: Link the Android ARM64 C consumer
         run: >-
@@ -55,6 +86,15 @@ jobs:
           -Icrates/speech-ffi/include crates/speech-ffi/tests/smoke.c
           target/aarch64-linux-android/release/libspeech_ffi.a
           -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/speech_pcm_smoke
+      - if: matrix.target == 'aarch64-linux-android'
+        name: Cross-link the ASR and Java host contracts
+        run: |
+          cargo build --locked --release -p speech-ffi --features tinyasr --target aarch64-linux-android
+          compiler="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          archive=target/aarch64-linux-android/release/libspeech_ffi.a
+          "$JAVA_HOME_17_X64/bin/javac" --release 8 -Xlint:all -Werror -h target/jni -d target/jni bindings/android/src/main/java/org/speechruntime/HostPcmStream.java bindings/android/tests/PcmSmoke.java
+          "$compiler" --target=aarch64-linux-android26 -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include crates/speech-ffi/tests/asr.c "$archive" -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/speech_asr
+          "$compiler" --target=aarch64-linux-android26 -std=c11 -Wall -Wextra -Werror -Icrates/speech-ffi/include -Itarget/jni -fPIC -shared -Wl,--no-undefined,--exclude-libs,ALL bindings/android/src/main/c/speech_pcm_jni.c "$archive" -Wl,-z,max-page-size=16384 -ldl -llog -lm -o target/libspeech_pcm_jni.so
       - if: runner.os == 'macOS'
         name: Link the iOS ARM64 C consumer
         run: |
@@ -68,3 +108,22 @@ jobs:
             -Icrates/speech-ffi/include crates/speech-ffi/tests/smoke.c \
             target/${{ matrix.target }}/release/libspeech_ffi.a -liconv -framework Security \
             -framework CoreFoundation -o target/speech_pcm_smoke
+          cargo build --locked --release -p speech-ffi --features tinyasr --target ${{ matrix.target }}
+          xcrun --sdk "$sdk" clang -target "$triple" -std=c11 -Wall -Wextra -Werror \
+            -Icrates/speech-ffi/include crates/speech-ffi/tests/asr.c \
+            target/${{ matrix.target }}/release/libspeech_ffi.a -liconv -framework Security \
+            -framework CoreFoundation -o target/speech_asr
+      - if: matrix.target == 'aarch64-apple-ios-sim'
+        name: Compile the Swift package and lifecycle tests
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo build --release --locked -p speech-ffi --features tinyasr --target aarch64-apple-ios
+          mkdir -p bindings/ios/build/Headers
+          cp bindings/ios/include/module.modulemap crates/speech-ffi/include/*.h bindings/ios/build/Headers/
+          xcodebuild -create-xcframework \
+            -library "$PWD/target/aarch64-apple-ios/release/libspeech_ffi.a" -headers "$PWD/bindings/ios/build/Headers" \
+            -library "$PWD/target/aarch64-apple-ios-sim/release/libspeech_ffi.a" -headers "$PWD/bindings/ios/build/Headers" \
+            -output "$PWD/bindings/ios/build/CSpeechRuntime.xcframework"
+          cd bindings/ios
+          xcodebuild -list
+          xcodebuild -quiet -scheme SpeechRuntime -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build-for-testing

@@ -2,7 +2,7 @@
 
 [简体中文](CORE.zh-CN.md) · [Engineering plan](PLAN.md) · [Glossary](../GLOSSARY.md)
 
-**Accepted v0.1 design, M0 in progress.** The following contract spans M0–M2. The current synchronous APIs are `HostAudioStream`, `Transcript`, `Scheduler`, `Ticket` and `models::ModelRegistry`. Session inference and async event streams are planned. [Build and verify](../README.md#run-the-m0-checks) · [Engineering plan](PLAN.md#5-delivery-plan)
+**v0.1 development contract.** `speech-runtime` exposes `HostAudioStream`, `Transcript`, `Scheduler`, `Ticket`, `models::ModelRegistry`, `asr`, `dictation`, `tts`, `duplex`, `responder` and `reply`. Current Rust consumers use ordered batches and callback sinks. The async event API below is a design target. [Build and verify](../README.md#run-the-m0-checks) · [Validation](VALIDATION.md)
 
 ## Two ways to supply audio
 

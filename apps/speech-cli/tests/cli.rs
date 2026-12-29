@@ -82,3 +82,20 @@ fn synthetic_manifest_can_be_verified_offline() {
             .success()
     );
 }
+
+#[test]
+fn policy_replay_checks_every_tick_and_fails_on_a_changed_decision() {
+    let file = temp_path("duplex");
+    let path = file.to_str().unwrap();
+    let run_result = run(&["duplex", "--trace", path]);
+    assert!(run_result.status.success());
+    let args = ["replay", "--trace", path, "--policy", "fixed-vad-eou-v1"];
+    let report = success(&args);
+    assert_eq!(report["steps"], 121);
+    assert_eq!(report["decisions"], 6);
+    assert_eq!(report["synthetic"], true);
+    let trace = fs::read_to_string(&file).unwrap();
+    fs::write(&file, trace.replacen("interrupt", "resume", 1)).unwrap();
+    assert!(!run(&args).status.success());
+    fs::remove_file(file).unwrap();
+}

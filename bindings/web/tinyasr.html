@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyASR local file check</title>
+<p>Choose a short audio clip. Recognition runs locally on the first channel.</p>
+<form>
+  <input type="file" accept="audio/*" required aria-label="Audio clip">
+  <select aria-label="Recognition language">
+    <option value="zh-Hans">简体中文</option>
+    <option value="zh-Hant">繁體中文</option>
+    <option value="en">English</option>
+  </select>
+  <button type="submit">Transcribe</button>
+  <button type="button" disabled>Cancel</button>
+</form>
+<p><output></output></p>
+<p><span></span><i></i></p>
+<script type="module">
+  import { openTinyAsr } from "./browser.mjs";
+
+  const form = document.querySelector("form");
+  const [clip, language, transcribe, cancel] = form.elements;
+  const status = document.querySelector("output");
+  const stable = document.querySelector("span");
+  const provisional = document.querySelector("i");
+  function show(result) {
+    stable.textContent = result.stable;
+    provisional.textContent = result.provisional;
+  }
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (transcribe.disabled) return;
+    clip.disabled = language.disabled = transcribe.disabled = true;
+    stable.textContent = provisional.textContent = "";
+    let asr;
+    let cancelled = false;
+    try {
+      status.value = "Decoding audio…";
+      const context = new OfflineAudioContext(1, 1, 16000);
+      const audio = await context.decodeAudioData(await clip.files[0].arrayBuffer());
+      const samples = audio.getChannelData(0);
+      status.value = "Loading local TinyASR…";
+      asr = await openTinyAsr({ language: language.value });
+      cancel.onclick = () => {
+        cancelled = true;
+        asr.close();
+      };
+      cancel.disabled = false;
+      for (let i = 0; i < samples.length; i += 5120) {
+        show(await asr.push(samples.subarray(i, i + 5120)));
+        status.value = `Transcribing ${Math.min(i + 5120, samples.length)} of ${samples.length} frames`;
+      }
+      show(await asr.finish());
+      status.value = "Finished";
+    } catch (error) {
+      status.value = cancelled ? "Cancelled" : error.message;
+    } finally {
+      asr?.close();
+      cancel.onclick = null;
+      cancel.disabled = true;
+      clip.disabled = language.disabled = transcribe.disabled = false;
+    }
+  };
+</script>
+</html>

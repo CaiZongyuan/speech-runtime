@@ -1,0 +1,138 @@
+import { Field, FieldLabel } from "@ui-sdk/react/field"
+import { Input } from "@ui-sdk/react/input"
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
+import { Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@ui-sdk/react/select"
+import { ChevronDown, Mic, RefreshCw, Square, Volume2 } from "lucide-react"
+import { Button } from "./components/ui/button"
+import { Textarea } from "./components/ui/textarea"
+import { languages, type Labels, type Locale } from "./i18n"
+import type { useNative } from "./native"
+
+type Props = { native: ReturnType<typeof useNative>; t: Labels }
+
+export function Stop({ native, t }: Props) {
+  const { operation } = native
+  if (!operation || operation.type === "devices") return null
+  return (
+    <Button className="stop" disabled={operation.stopping} onClick={native.stop}>
+      <Square fill="currentColor" />
+      {operation.stopping ? t.stopping : operation.type === "capture" ? t.stop : t.stopPlayback}
+    </Button>
+  )
+}
+
+function Device({ native, t, direction, disabled }: Props & { direction: "input" | "output"; disabled: boolean }) {
+  const { options, setOptions, devices } = native
+  const items = [{ value: "default", label: t.system }]
+  devices.forEach((device, index) => {
+    if (device[direction]) items.push({ value: String(index), label: device.name })
+  })
+  return (
+    <Select
+      items={items}
+      disabled={disabled}
+      value={String(options[direction] ?? "default")}
+      onValueChange={(value) => {
+        if (value) setOptions({ ...options, [direction]: value === "default" ? null : Number(value) })
+      }}
+    >
+      <SelectLabel>{direction === "input" ? t.microphone : t.speaker}</SelectLabel>
+      <SelectTrigger className="device-trigger">
+        <SelectValue className="truncate" />
+        <ChevronDown size={15} className="shrink-0" />
+      </SelectTrigger>
+      <SelectContent className="device-list">
+        {items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  )
+}
+
+type Controls = Props & {
+  loading: boolean
+  recognition: Locale
+  setRecognition: (language: Locale) => void
+  start: () => void
+  draft: string
+}
+
+export function SpeechControls({ native, t, recognition, setRecognition, start, draft, loading }: Controls) {
+  const { options, setOptions, operation, submitted, stopped } = native
+  const disabled = !!operation || loading
+  return (
+    <section className="speech-controls">
+      <div className="line">
+        <h2>{t.capture}</h2>
+        <Button
+          variant="ghost" size="icon" title={t.refresh} aria-label={t.refresh}
+          disabled={disabled} onClick={() => native.run("devices")}
+        >
+          <RefreshCw className={operation?.type === "devices" ? "animate-spin" : ""} />
+        </Button>
+      </div>
+      <Device native={native} t={t} direction="input" disabled={disabled} />
+      <span>{t.recognition}</span>
+      <SegmentedControl
+        aria-label={t.recognition} disabled={disabled} value={recognition}
+        onValueChange={(value) => {
+          if (value && Object.hasOwn(languages, value)) setRecognition(value as Locale)
+        }}
+      >
+        {Object.entries(languages).map(([locale, label]) => (
+          <SegmentedControlItem key={locale} value={locale} lang={locale}>{label}</SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+      <SegmentedControl
+        aria-label={t.draftMode} disabled={disabled} value={options.clean ? "clean" : "verbatim"}
+        onValueChange={(value) => value && setOptions({ ...options, clean: value === "clean" })}
+      >
+        <SegmentedControlItem value="clean">{t.clean}</SegmentedControlItem>
+        <SegmentedControlItem value="verbatim">{t.verbatim}</SegmentedControlItem>
+      </SegmentedControl>
+      <Button disabled={disabled} onClick={start} data-agent-confirm={t.start}>
+        <Mic />{t.start}
+      </Button>
+      <h2>{t.synthesis}</h2>
+      <Device native={native} t={t} direction="output" disabled={disabled} />
+      <SegmentedControl
+        aria-label={t.speechLanguage} disabled={disabled} value={options.language}
+        onValueChange={(language) => {
+          if (language === "zh" || language === "en") setOptions({ ...options, language })
+        }}
+      >
+        <SegmentedControlItem value="zh">{t.chinese}</SegmentedControlItem>
+        <SegmentedControlItem value="en" lang="en">English</SegmentedControlItem>
+      </SegmentedControl>
+      <Button variant="outline" disabled={disabled || !draft.trim()} onClick={() => native.run("speak", draft)} data-agent-confirm={t.speak}>
+        <Volume2 />{t.speak}
+      </Button>
+      {submitted !== undefined && <small>{t.submittedFrames} · {submitted}</small>}
+      {stopped && <p role="status">{t.stopped}</p>}
+      {native.error && <p role="alert">{t.faults[native.error]}</p>}
+    </section>
+  )
+}
+
+export function DictionarySettings({ native, t }: Props) {
+  const { options, setOptions, operation } = native
+  return (
+    <section className="terms">
+      <Field>
+        <FieldLabel>{t.dictionary}</FieldLabel>
+        <Textarea
+          value={options.dictionary} onValueChange={(dictionary) => setOptions({ ...options, dictionary })}
+          disabled={!!operation} spellCheck={false} autoComplete="off" maxLength={262144}
+          placeholder='{"entries":[{"preferred":"Rust","aliases":["rust"],"project":"sdk"}]}'
+        />
+      </Field>
+      <Field>
+        <FieldLabel>{t.project}</FieldLabel>
+        <Input
+          value={options.project} onValueChange={(project) => setOptions({ ...options, project })}
+          disabled={!!operation} spellCheck={false} autoComplete="off" maxLength={128}
+        />
+      </Field>
+      <p>{t.termsHint}</p>
+    </section>
+  )
+}

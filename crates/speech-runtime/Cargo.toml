@@ -7,15 +7,24 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+tinyasr = ["speech-asr/tinyasr"]
+apm = ["native", "speech-audio/apm"]
+neutts = ["speech-tts/neutts"]
+http-responder = ["dep:ureq", "dep:serde_json"]
 native = ["dep:speech-audio"]
 serde = ["dep:serde", "speech-core/serde"]
 
 [dependencies]
+speech-asr = { path = "../speech-asr" }
+speech-tts = { path = "../speech-tts" }
+speech-dictation = { path = "../speech-dictation" }
 speech-core.workspace = true
 speech-models.workspace = true
 serde = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+ureq = { version = "=3.1.4", optional = true, default-features = false, features = ["rustls", "json"] }
+serde_json = { workspace = true, optional = true }
 speech-audio = { path = "../speech-audio", features = ["native"], optional = true }
 
 [lints]

@@ -1,0 +1,90 @@
+# Desktop development host
+
+[Desktop plan](PLAN.md#desktop-reference-app) · [SDK contract](CORE.md) · [Native Shell decision](adr/0002-native-shell-desktop-host.md)
+
+The optional [desktop app](../apps/desktop/) reviews local ASR snapshots and inspects scheduler traces. Its [Windows executable](../apps/desktop/native/) embeds the Rust SDK for microphone dictation, dictionary cleanup and playback of a draft. The UI package and Cargo workspace live under the app so the [root SDK checks](../README.md#run-the-m0-checks) run independently.
+
+## Reproduce
+
+Start at the repository root with Rust 1.98.0 and the [local Cargo setup](PLAN.md#local-development). First run the headless SDK checks and CLI replay. For the app, use Node 24 and npm 12. The first install needs access to the locked dependencies or populated caches.
+
+```powershell
+$env:CARGO_BUILD_JOBS = '3'
+cargo test --locked --workspace
+cargo run --locked -p speech-cli -- conformance
+cargo run --locked -p speech-cli -- replay --trace benchmarks/fixtures/cancellation-v1.jsonl
+cargo run --locked -p speech-cli -- models verify
+cargo test --locked -p speech-cli -p speech-tts -p speech-asr --features speech-cli/tinyasr,speech-cli/neutts
+cargo run --locked -p speech-cli --features tinyasr,neutts -- clean --text "嗯，不要把 rust 的 timeout 改成 50 ms"
+
+cd apps/desktop
+npm ci
+npm test
+npm run build
+cd native
+cargo test --locked --lib
+cargo test --locked --features speech --lib
+```
+
+For Windows x64, install MSVC C++ build tools, the Windows SDK and the WebView2 Runtime. Build the UI before enabling `shell`. It enables the desktop `speech` feature, which selects `speech-runtime/native`, `tinyasr` and `neutts`. Runtime-loaded libraries and weights are optional for all build and headless checks. From `apps/desktop/native` run the following commands. The last command opens the desktop window.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --features shell --all-targets -- -D warnings
+cargo test --locked --features shell
+cargo build --locked --features shell
+cargo run --locked --features shell
+```
+
+For browser development run `npm run dev` from `apps/desktop` and open Vite’s loopback URL. With dependencies installed, the file viewer works offline. The package pins React 19, TypeScript, TanStack Router, Tailwind CSS, Vite, shadcn 4.24.1 and ui-sdk. The button and textarea were adapted from `shadcn init --template vite --base ui-sdk --preset nova --pointer button textarea`. Inter is bundled locally.
+
+## Native speech setup
+
+Configure the environment of the executable before launch. Use absolute paths and trusted local builds. The host reads installed assets on demand. Starting the window, reviewing a trace and requesting cleanup require no model installation.
+
+- **Speech to text** uses the [TinyASR setup](ASR.md#build-the-pinned-native-engine). Set `SPEECH_TINYASR_MODELS` to the directory containing the selected language pack, Silero VAD and TinyPar. For dynamic loading set `SPEECH_TINYASR_LIBRARY` to the trusted ABI 10 library. The SDK verifies model bytes using the embedded lock. The host uses one inference thread and the default beam of four.
+- **Text to speech** uses the [NeuTTS setup and variable table](TTS.md#native-installation-and-private-smoke-test). Configure `TTS_LIBRARY`, `TTS_BACKBONE`, `TTS_DECODER`, `TTS_DATA`, `TTS_VOICE`, `TTS_TRANSCRIPT` and `TTS_VOICE_LANGUAGE` privately. Supply a trusted NeuTTS 2.0.1 build with synchronous, same-thread callbacks and an authorized voice with matching metadata. The adapter disables telemetry. The host uses four synthesis threads and seed 42.
+
+### Try native speech
+
+1. **Refresh audio devices** lists the local microphones and speakers. Each refresh resets both choices to **System default**. Choose the devices and language before starting. The interface language, recognition language (initially Simplified Chinese) and synthesis language (initially Chinese) are independent.
+2. **Start dictation** requests a new session. Confirm replacement of protected edits or a submission. Model setup runs before opening the microphone. When capture starts, the same 16 kHz mono stream drives TinyASR and the meter. Open **Live events** for the ordered SDK snapshots. **Stop dictation** ends capture and flushes accepted audio, including any paragraph replacement and the final snapshot. A setup error leaves the previous draft available.
+3. **Clean** follows the SDK’s local cleanup in the draft. **Verbatim** follows the original wording. Both preserve the raw display. A cleanup failure falls back to raw text with an indicator. **Preview cleanup** applies local rules to a typed or imported draft. **Apply cleanup** accepts the result as an undoable edit.
+4. **Read draft aloud** takes a snapshot of the current text. The worker segments that input and sends 24 kHz mono PCM to the bounded SDK player. **Stop playback** interrupts generation and queued output. The frame counter estimates source frames from device submissions. Already buffered hardware audio can remain audible after cancellation. The stop control stays available across routes.
+
+### Scoped terms
+
+In **Settings**, paste a [dictionary](../crates/speech-dictation/src/dictionary.rs) in **Dictionary JSON** and optionally enter an **Active project**. Empty dictionary text uses the built-in cleanup rules alone. A project includes global entries and exact project matches. For example, set the project to `sdk` and paste this document.
+
+```json
+{"entries":[{"preferred":"Rust","aliases":["rust"],"asr_hints":["Rust"],"project":"sdk"},{"preferred":"PyTorch","aliases":["pytorch"],"pronunciation":"pie torch"}]}
+```
+
+Preview `嗯，不要把 rust 的 timeout 改成 50 ms` to see `不要把 Rust 的 timeout 改成 50 ms`. The recognition session takes up to 32 unique explicit hints. The synthesis worker applies pronunciation hints to its own copy. Dictionary input is limited to 256 KiB and cleanup and speech input to 64 KiB each, including expansions. Only interface language, recognition language and replay pace persist. Text, terms, devices and events are session-local.
+
+## Try a trace
+
+- **Open JSONL** accepts a local UTF-8 `.jsonl` or `.ndjson` file. The viewer limits each file to 2 MiB, 4,096 records and 64 KiB per line. A rejected load preserves the current session. Use **Settings** for English, Simplified Chinese or Traditional Chinese and adjust the presentation interval. The interval controls inspection speed. Original observation times remain in the trace.
+- **Dictation** shows the stable prefix and an underlined provisional suffix. Imported drafts follow raw snapshots until edited. An edit detaches the entire draft. Later changes appear in the raw view for review. **Use latest transcript** explicitly resumes following. Undo and redo keep up to 50 edit steps. **Submit locally** freezes the text and source revision in memory. **New session** or a replacement file asks before discarding edits or a submission. Reloading clears the session. Copying requires the copy action and host clipboard access.
+- **Live events** shows observed rows newest first. Expand a row for its payload. Pause, step, resume or replay the presentation. Open the shared [cancellation fixture](../benchmarks/fixtures/cancellation-v1.jsonl) to inspect two late rejections, one cancellation and the duplicate receipt. Only `rendered` events count toward the 480 frames. In a browser these are recorded outcomes. In NSH, Rust recomputes [scheduler v1](../benchmarks/README.md) actions and checks every result, queue depth and final idle state before presenting the file.
+- **Run cancellation sample** in NSH uses the same fixture. For each accepted synthetic render receipt, the host passes a 240-frame, 24 kHz mono test pulse through `HostAudioStream` and meters it locally. The waveform shows peak levels from rows 4 and 13. The test pulse stays in memory. Imported scheduler metadata carries no audio levels.
+
+### ASR input
+
+Use one session per file. Every row has contiguous nonnegative integer `sequence`, nondecreasing integer `revision`, `type` (`partial`, `commit`, `replace`, `eou` or `final`), and complete string snapshots `raw_text` and `stable_text`. The stable text must prefix the raw text. A final row ends the stream. Optional `text` is event detail. Optional `session_id` must be consistent. If present, `available_ns` progresses monotonically and must cover `source_ns`. Integer fields must fit JavaScript safe integers.
+
+The viewer also accepts the [CLI ASR schema](ASR.md#drive-a-session), including word timing, join flags, language, segment, sample-derived `source_time_ns` and session-relative `observed_time_ns`. Each of those clocks is monotonic independently. Try the [synthetic recognition fixture](../apps/desktop/src/test/recognition-v1.jsonl) for a partial, commit, full replacement and final row.
+
+For a waveform include a normalized `level` or a chronological `levels` array of up to 256 peaks in [0, 1]. The transport uses the latest 96 observed peaks and shows an empty meter for traces without levels. Importing an ASR trace processes its contents in the UI. Native cleanup and synthesis use draft text only on explicit request.
+
+## Native boundary and checks
+
+[NSH 152dd309](https://github.com/longbridge/nsh/tree/152dd3098499afd415371adbff4e603ac2efea47) registers `app-assets://app/` on the first WebView. The [resource handler](../apps/desktop/native/src/shell.rs) serves the embedded entry point for `/`, `/developer/events` and `/settings` plus one JavaScript bundle, CSS and font. Rebuild the binary after UI changes. The [bridge](../apps/desktop/native/src/lib.rs) accepts version 1 JSON messages with a numeric request ID. Each `sample` or `verify` request owns its scheduler. The UI paces replay locally, ignores unrelated IDs and expires a request after eight seconds.
+
+The [native command handler](../apps/desktop/native/src/live.rs) admits one enumeration, capture or playback worker at a time. A `native` command carries a typed `action`. The starting request ID scopes subsequent `poll`, `stop` and `cancel` actions. The UI requests one batch at a time with a 60 ms interval. Device IDs, library and model paths, voice metadata and PCM stay in Rust. The WebView receives device names and direction flags, JSONL snapshots, peaks, frame counts and fixed error codes. A separate `clean` action returns preview text.
+
+The worker meters four 10 ms blocks per peak and retains the most recent 96. Pending JSONL is limited to 256 KiB, each live session to the viewer’s file limits and one hour of audio. Trace pressure, capture loss or a device fault ends the session and reports the failure. Start a new session to retry. Live peaks are transient. Replay uses recorded trace levels only.
+
+Page unload, WebView reload or failure, and a polling gap beyond ten seconds invalidate the job. Ordinary close and quit requests signal cancellation, join the worker off the NSH thread and then call `quit()`. Model load and synchronous inference can delay release. Forced system shutdown is subject to the [NSH quit deadline](https://github.com/longbridge/nsh/blob/152dd3098499afd415371adbff4e603ac2efea47/website/docs/windows.md#L154-L161).
+
+Windows x64 verification used Rust 1.98.0, huacnlee/cargo 0.103.0-6, Node 24.18.0 and npm 12.0.2. Headless SDK and CLI checks, synthetic worker and React bridge tests, the production UI build, bundled route tests and Windows link passed. The Rust decoder test and React test share the synthetic JSONL fixture. Earlier headless Chromium evidence covered only the file viewer and scheduler replay. Native WebView2 launch and reload, real models in this host, device selection, live capture, playback, stop latency, clipboard and shutdown on hardware remain unverified. For a manual offline check, launch the configured executable with networking disconnected, replay the cancellation sample, reload Live events, then exercise each native workflow and close during capture and playback in separate runs. Packaging and redistribution review remain separate.

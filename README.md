@@ -4,9 +4,9 @@
 
 **Lightweight, cross-platform, local-first streaming speech infrastructure in Rust.**
 
-The product is an **embeddable Rust speech runtime and SDK**. Applications will be able to use streaming recognition, synthesis and full-duplex interaction independently. The runtime will combine replaceable engines with deterministic interaction policies and reproducible benchmarks.
+The **embeddable Rust SDK** provides independent streaming recognition, dictation, synthesis and duplex control. An application can supply timestamped PCM and drive each session on its own workers. Device adapters, model engines and network responders are optional.
 
-> **M0 in progress.** The workspace implements borrowed host PCM, transcript snapshots, bounded scheduling, render receipts, model ownership and deterministic replay. Speech inference, live echo cancellation and the full-duplex cascade are planned. [First M0 case](docs/CORE.md#first-conformance-case)
+> **Development snapshot.** Local TinyASR and NeuTTS inference and a WAV-to-WAV cascade have run on Windows. An Android ARM64 phone ran the C recognizer and Java/JNI lifecycle checks. Live acoustic performance, human listening and the frozen B0 baseline remain open. [Evidence and limitations](docs/VALIDATION.md)
 
 ## Run the M0 checks
 
@@ -23,7 +23,25 @@ The cancellation case checks 16 observations, 480 rendered frames, two stale rej
 
 Desktop audio is opt-in. Run `cargo run --locked -p speech-cli --features native -- devices` to enumerate devices. The same feature enables `record` and `play`. Linux needs ALSA development headers. [Desktop audio](docs/AUDIO.md)
 
-For **Android and iOS**, supply interleaved PCM and explicit interruption, route-change and resume signals through `HostAudioStream`. The experimental C static library wraps that interface. [Mobile integration](docs/MOBILE.md) · [C header](crates/speech-ffi/include/speech_pcm.h)
+## Run streaming speech
+
+The default build runs without weights. Start with the deterministic two-turn scenario, then configure the [TinyASR engine](docs/ASR.md) and [NeuTTS installation](docs/TTS.md) for the optional commands. The TinyASR fetch command explicitly installs the two public language packs and auxiliary assets. NeuTTS uses separately authorized local files. Choose a new output path for every synthesis.
+
+```sh
+cargo run --locked -p speech-cli -- duplex
+cargo build --release --locked -p speech-cli --features engines,fetch
+target/release/speech models fetch --manifest models/tinyasr.toml
+target/release/speech asr --file input.wav --language zh-Hans
+target/release/speech tts --text "你好，欢迎使用本地语音。" --lang zh --output sample.wav
+target/release/speech cascade --file sample.wav --reply "已收到。" --output reply.wav
+```
+
+`cascade` processes a single file with an offline responder. For continuous capture and playback, the [live host](docs/LIVE.md) requires explicit `talk --mic`. The [dictation API](docs/DICTATION.md) supports protected edits and scoped vocabulary. The [evaluation tools](docs/EVALUATION.md) score recorded observations.
+
+## Embed the SDK
+
+- [Android JNI and iOS Swift](docs/MOBILE.md) · [C streaming recognition](docs/ASR-FFI.md) · [C scheduling](crates/speech-ffi/README.md)
+- [Browser Worker and Node.js](docs/WEB.md) · [Python](bindings/python/README.md) · [NSH development host](docs/DESKTOP.md)
 
 ## First targets
 

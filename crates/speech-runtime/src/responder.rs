@@ -1,0 +1,64 @@
+//! Text-only streaming responders. Invoke on a worker after a committed turn.
+use crate::Ticket;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseError {
+    Cancelled,
+    Backpressure,
+    Transport(String),
+    InvalidStream,
+}
+
+impl std::fmt::Display for ResponseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("response cancelled"),
+            Self::Backpressure => f.write_str("responder output full"),
+            Self::Transport(reason) => write!(f, "responder transport: {reason}"),
+            Self::InvalidStream => f.write_str("invalid or incomplete text stream"),
+        }
+    }
+}
+impl std::error::Error for ResponseError {}
+
+type Emit<'a> = dyn FnMut(&str) -> Result<(), ResponseError> + 'a;
+
+pub trait Responder {
+    fn stream(
+        &mut self,
+        ticket: &Ticket,
+        input: &str,
+        emit: &mut Emit<'_>,
+    ) -> Result<(), ResponseError>;
+}
+
+/// Deterministic local reply for replay and offline integration tests.
+pub struct MockResponder(pub String);
+
+impl Responder for MockResponder {
+    fn stream(
+        &mut self,
+        ticket: &Ticket,
+        _input: &str,
+        emit: &mut Emit<'_>,
+    ) -> Result<(), ResponseError> {
+        for word in self.0.split_inclusive([' ', '。', '，', '！', '?']) {
+            if ticket.is_cancelled() {
+                return Err(ResponseError::Cancelled);
+            }
+            emit(word)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(
+    feature = "http-responder",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod http;
+#[cfg(all(
+    feature = "http-responder",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+pub use http::HttpResponder;

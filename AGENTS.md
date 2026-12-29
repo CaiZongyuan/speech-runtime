@@ -1,6 +1,6 @@
 # Agent development guide
 
-Read [docs/PLAN.md](docs/PLAN.md) (canonical) and [docs/PLAN.zh-CN.md](docs/PLAN.zh-CN.md). M0 is in progress. Use the [verification commands](README.md#run-the-m0-checks) and track work in [roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1).
+Read [docs/PLAN.md](docs/PLAN.md) (canonical) and [docs/PLAN.zh-CN.md](docs/PLAN.zh-CN.md). Check [current evidence and remaining gates](docs/VALIDATION.md), run the [verification commands](README.md#run-the-m0-checks) and track work in [roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1).
 
 **The product is the embeddable Rust speech runtime and SDK.** Verify each runtime capability through the public API, headless tests and the CLI before relying on a demo. Desktop and Web are optional development, testing and demonstration hosts. Keep UI dependencies, shortcuts, storage and presentation in the hosts. Core builds, tests and benchmarks must run independently of both UIs. [Runtime boundary](docs/adr/0003-runtime-and-reference-hosts.md)
 

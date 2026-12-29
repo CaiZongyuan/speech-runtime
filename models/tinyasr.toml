@@ -1,0 +1,73 @@
+schema_version = 1
+
+# Source URLs point to gzip archives. Size and SHA-256 cover the unpacked bytes.
+
+[[models]]
+id = "tinyasr-zh"
+synthetic = false
+engine_revision = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
+languages = ["zh-Hans", "zh-Hant"]
+sample_rate_hz = 16000
+quantization = "int4"
+
+[[models.assets]]
+role = "asr"
+path = "cache/tinyasr/zh.tzf"
+source_uri = "https://raw.githubusercontent.com/dkaraush/tinyasr/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models/zh.tzf.gz"
+source_revision = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
+license = "GPL-3.0-or-later with TinyASR app store exception"
+size_bytes = 49852403
+sha256 = "77e634e6b16298862169df056b9f279dc9d4fd13f982eccc4f690c86a35e1bdd"
+
+[[models.assets]]
+role = "vad"
+path = "cache/tinyasr/silero_vad.onnx"
+source_uri = "https://raw.githubusercontent.com/dkaraush/tinyasr/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models/silero_vad.onnx.gz"
+source_revision = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
+license = "MIT (Silero VAD, see upstream packaging terms)"
+size_bytes = 2204103
+sha256 = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+
+[[models.assets]]
+role = "para"
+path = "cache/tinyasr/tinypar.tpar"
+source_uri = "https://raw.githubusercontent.com/dkaraush/tinyasr/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models/tinypar.tpar.gz"
+source_revision = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
+license = "GPL-3.0-or-later with TinyASR app store exception"
+size_bytes = 809036
+sha256 = "0a1d94dd4580a67ba3a38946ff66681e2640bf02e411604410a12b6103896ac9"
+
+[[models]]
+id = "tinyasr-en"
+synthetic = false
+engine_revision = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
+languages = ["en"]
+sample_rate_hz = 16000
+quantization = "int4"
+
+[[models.assets]]
+role = "asr"
+path = "cache/tinyasr/en-ru-uk.tzf"
+source_uri = "https://raw.githubusercontent.com/dkaraush/tinyasr/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models/en-ru-uk.tzf.gz"
+source_revision = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
+license = "GPL-3.0-or-later with TinyASR app store exception"
+size_bytes = 38257705
+sha256 = "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69"
+
+[[models.assets]]
+role = "vad"
+path = "cache/tinyasr/silero_vad.onnx"
+source_uri = "https://raw.githubusercontent.com/dkaraush/tinyasr/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models/silero_vad.onnx.gz"
+source_revision = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
+license = "MIT (Silero VAD, see upstream packaging terms)"
+size_bytes = 2204103
+sha256 = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+
+[[models.assets]]
+role = "para"
+path = "cache/tinyasr/tinypar.tpar"
+source_uri = "https://raw.githubusercontent.com/dkaraush/tinyasr/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models/tinypar.tpar.gz"
+source_revision = "8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
+license = "GPL-3.0-or-later with TinyASR app store exception"
+size_bytes = 809036
+sha256 = "0a1d94dd4580a67ba3a38946ff66681e2640bf02e411604410a12b6103896ac9"

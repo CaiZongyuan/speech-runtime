@@ -2,7 +2,7 @@
 
 [简体中文](PLAN.zh-CN.md) · [Roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1) · [Glossary](../GLOSSARY.md) · [Delivery plan](#5-delivery-plan)
 
-**2026-12-29 · M0 in progress.** The [synthetic cancellation case](../benchmarks/README.md) runs through the public SDK and CLI. Speech performance targets await engine and device measurements.
+**2026-12-29 · Development build.** Local ASR, TTS and the offline cascade run through the SDK and CLI. The live host and evaluator are implemented. Hardware and holdout evidence still gate B0. [Verification record](VALIDATION.md)
 
 ## 1. Product thesis and constraints
 
@@ -33,13 +33,13 @@ speech-runtime/
     speech-audio/            # optional desktop CPAL, ring buffers, WAV conversion
     speech-models/           # registry, session and call leases, optional manifest
     speech-ffi/              # experimental C boundary for mobile host PCM
-    speech-asr/              # session, revisions, hotwords, cleanup
+    speech-asr/              # streaming TinyASR and injected decoders
+    speech-dictation/        # protected edits, review, vocabulary and cleanup
+    speech-bench/            # independent scoring and baseline audit
+    speech-wasm/             # portable browser and Node entry points
     speech-tts/              # text frontend, segmenter, streaming PCM, playback model
-    speech-duplex/           # controller, turn policy, cancellation, responder
-    speech-runtime/          # SDK facade / host orchestration
-  engines/
-    tinyasr/                 # optional pinned Rust adapter
-    neutts/                  # optional pinned C ABI + C++ build
+    speech-runtime/          # SDK facade, duplex state, streaming replies and scheduling
+  engines/                   # planned comparison adapters
     sherpa/                  # optional comparator
     euphon/                  # optional neural turn comparator
     duplexturn/              # optional neural turn comparator
@@ -51,7 +51,7 @@ speech-runtime/
   docs/
 ```
 
-The layout includes planned ASR, TTS, duplex and platform integrations. The [workspace](../Cargo.toml) and [quick start](../README.md#run-the-m0-checks) identify the implemented entry points. Add crates when optional dependencies, platform boundaries or testing justify them.
+See the [workspace](../Cargo.toml) and [quick start](../README.md#run-the-m0-checks) for implemented entry points. TinyASR and NeuTTS adapters live inside the corresponding speech crates. The engines directory describes future alternatives.
 
 ### Ownership and interfaces
 
@@ -164,8 +164,8 @@ Keep the portable core usable without devices, networking, threads or native FFI
 - [ ] Verify the [CI matrix](../.github/workflows/ci.yml) on hosted runners. Test mobile application linking, real interruption recovery and route changes separately.
 - [x] Synthetic tests cover 16 kHz capture conversion, 24 kHz source resampling, bounded SPSC queues, input overflow, output starvation, clock resets and device errors. [Audio tests](../crates/speech-audio/src/callback.rs)
 - [ ] Exercise real device selection, hotplug and discontinuity recovery. Confirm callback budgets during concurrent ASR, TTS and DSP work. Keep inference, allocation, locks and network I/O off the device callback.
-- [ ] APM adapter behind native feature: use fixed 10 ms capture/render blocks, actual render samples including gain/silence, align time/delay and handle discontinuities. First test with WAV loopback; live AEC tuning after independent ASR/TTS.
-- [ ] Populate real model locks with source revision, SHA-256, size, language, rate, quantization, engine revision, license and auxiliary data. Add user-initiated fetch and third-party notices. Keep weights and credentials outside Git.
+- [x] Optional Sonora 0.3.0 WebRTC AEC3 adapter, paired 10 ms capture and actual render blocks, timestamp mapping, discontinuity handling and a synthetic echo loop. [Audio implementation](AUDIO.md)
+- [x] TinyASR public asset lock and explicit fetch. Mini 1 Q8 stock profile verification for separately authorized files. [ASR](ASR.md) · [TTS](TTS.md)
 - [ ] Exercise `speech record` and `speech play` on an authorized real device, retain callback statistics and document explicit reopen after failure.
 
 ## Done when
@@ -187,13 +187,13 @@ Tracking issue: [#3](https://github.com/CaiZongyuan/speech-runtime/issues/3)
 TinyASR's [Session](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/session.rs) accepts arbitrary-length 16 kHz float PCM, internally processes 40 ms frames and streaming chunks of 320 ms. It re-decodes an open region with left context; streaming greedy and full-context decode are different. Language is fixed per session; use LID/routing only as an experiment. [Event](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs) has Commit, Replace, Partial { open, tail }, Eou. Commit appends stable words, Partial replaces the provisional tail, tinypar can emit Replace for the whole document at finish. [ContextGraph](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/context.rs) uses multi-token BPE phrase paths with score refunds; single-token phrases are excluded at this revision. No claim that a hotword improves all partial outputs.
 
 ## Tasks
-- [ ] Pin TinyASR Rust and model revisions; compare Rust integration vs optional C ABI (do not copy upstream code); create model/session ownership with controlled lifetime. Configure language, beam, threads, VAD and explicit error states.
-- [ ] Expose ordered partial, stable, replacement and end-of-utterance events through the SDK and JSONL CLI (`speech asr --file <wav>` or `speech asr --mic --language zh-Hans`). Preserve word join flags, timestamps and the raw transcript. Default recognition to `zh-Hans`, also offer `zh-Hant` and `en`, and start a new session on language change. Evaluate automatic language routing separately. [TinyASR language selection](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs#L89-L111) · [Model codes](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/index.html#L278-L294)
-- [ ] Revision protocol: monotonic revisions with utterance/segment IDs, provisional replacement, append committed region, explicit document replacement; handle tinypar full Replace only before app-level submission or show a suggested replacement. Never silently modify already inserted external text. Unit-test duplicate/out-of-order events, pause, finish and cancel.
+- [x] Pin TinyASR ABI 10, model assets, ownership, beam, thread and language controls. Tested runtime-loaded and optional linked C interfaces. [Adapter](ASR.md) · [C consumer](ASR-FFI.md)
+- [x] Expose ordered partial, stable, replacement and end-of-utterance events through the SDK and JSONL CLI (`speech asr --file <wav>` or `speech asr --mic --language zh-Hans`). Preserve word join flags, timestamps and the raw transcript. Default recognition to `zh-Hans`, also offer `zh-Hant` and `en`, and start a new session on language change. Evaluate automatic language routing separately. [TinyASR language selection](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs#L89-L111) · [Model codes](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/index.html#L278-L294)
+- [x] Revision protocol: monotonic revisions with utterance/segment IDs, provisional replacement, append committed region, explicit document replacement; handle tinypar full Replace only before app-level submission or show a suggested replacement. Never silently modify already inserted external text. Unit-test duplicate/out-of-order events, pause, finish and cancel.
 - [ ] Combine explicit hotwords and approved context into a bounded selection with scores, expiry and provenance. TinyASR’s two context setters overwrite the same graph. Apply the selection once and test both sources together. Compare on/off, beam=1 vs beam>1, rare vs common and absent hotword precision. [Context setters](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/session.rs#L146-L163)
-- [ ] Default to **Clean** using deterministic local punctuation, conservative disfluency removal, formatting and dictionary corrections. **Verbatim** preserves the spoken wording. **Compose** runs only on explicit request with a user-selected local or opt-in remote LLM. Show a diff for acceptance and keep the original draft available if the user rejects the rewrite or the provider fails.
-- [ ] Provide an optional dictation layer for draft edits, conflict suggestions, accept, undo and redo. Exercise pause, resume, finish and cancel through the public session API. Keep raw recognition usable independently of the draft.
-- [ ] Accept a shared dictionary from the host. Each entry has a preferred spelling, aliases, ASR hints, TTS pronunciation hints, category and global or project scope. Use the applicable fields in recognition, Clean and synthesis. For example, “PyTorch” can have the alias “pytorch” and the spoken form “pie torch”. Test that project entries stay within scope and pronunciation hints never change displayed spelling.
+- [x] Default to **Clean** using deterministic local punctuation, conservative disfluency removal, formatting and dictionary corrections. **Verbatim** preserves the spoken wording. **Compose** previews an explicit rewrite through a host-injected provider. Show a diff for acceptance and keep the original draft available if the user rejects the rewrite or the provider fails.
+- [x] Provide an optional dictation layer for draft edits, conflict suggestions, accept, undo and redo. Exercise pause, resume, finish and cancel through the public session API. Keep raw recognition usable independently of the draft.
+- [x] Accept a shared dictionary from the host. Each entry has a preferred spelling, aliases, ASR hints, TTS pronunciation hints, category and global or project scope. Use the applicable fields in recognition, Clean and synthesis. For example, “PyTorch” can have the alias “pytorch” and the spoken form “pie torch”. Test that project entries stay within scope and pronunciation hints never change displayed spelling.
 - [ ] Benchmark TinyASR Chinese and English sessions against bilingual Zipformer/Paraformer from sherpa-onnx. Report results by language and by switches within a sentence. [sherpa-onnx Rust examples](https://github.com/k2-fsa/sherpa-onnx/blob/5050bf596f16ee971c104a585daa14a56cf32646/rust-api-examples/README.md)
 
 ## Acceptance
@@ -212,11 +212,11 @@ Tracking issue: [#6](https://github.com/CaiZongyuan/speech-runtime/issues/6)
 [NeuTTS C ABI](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/runtime/include/neutts.h) emits 24 kHz mono float PCM through `neutts_synthesize_stream` / `neutts_synthesize_stream_words`; return 0 in audio callback to stop. Calls on a model are serialized; callback text/audio data ownership is documented. Each call accepts complete UTF-8 text and is limited to ~30 s; do not misrepresent output streaming as infinite incremental input. [Chinese G2P](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/runtime/src/runtime/text/src/frontend/zh_g2p.cpp) groups Han runs but splits non-Han runs into codepoints (except CRLF); JoinSink separates raw units. [Normalizer](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/runtime/src/runtime/text/src/chinese/normalise.cpp) deliberately spells certain uppercase acronym runs. These explain likely frontend behavior, not proof that a model can synthesize fluent code-switching.
 
 ## Tasks
-- [ ] Native optional C++ adapter linked against pinned NeuTTS build: RAII model/voice/PCM ownership, safe callback boundary, errors, telemetry off by default; same-thread serialization; do not multiplex calls on the same model. Model/backbone/decoder/frontend data and voice metadata tracked separately.
+- [x] Native optional Mini 1 C ABI adapter with RAII handles, on-worker serialization, disabled telemetry and bounded callback lifetimes. The tested library reports ABI 2.0.1. Rebuilding the exact source pin remains a separate provenance check. [TTS](TTS.md)
 - [ ] CLI `speech tts --text ... --lang zh --voice ... --stream` with file and real playback. Use bound chunk queue, backpressure; do not accumulate full unbounded waveform. Measure cold/warm load and time-to-first PCM vs first actual audible render separately.
-- [ ] Streaming token→clause/segment buffer: sentence/phrase boundaries, abbreviations, decimals, code spans, max length/time budget, incremental text assembly and no repeated tokens. Synthesis chunks carry generation and segment IDs.
-- [ ] On cancellation, invalidate the generation immediately, reject stale chunks and request cooperative stop. Emit `Cancelled` once the final output owner confirms the cutoff. Offer a separate `wait_released()` for engine resources. Derive delivered history from render receipts and report estimated hardware latency. [ADR 0005](adr/0005-cancellation-and-engine-release.md)
-- [ ] Add bilingual pronunciation corpus with ordinary English words (hello, transformer), acronyms (API, GPU), mixed case (PyTorch, AlphaFold), numbers/units (5 mg/mL, v2.1), code identifiers and names. Separate cases intended to spell vs speak as words.
+- [x] Streaming token→clause/segment buffer: sentence/phrase boundaries, abbreviations, decimals, code spans, max length/time budget, incremental text assembly and no repeated tokens. Synthesis chunks carry generation and segment IDs.
+- [x] On cancellation, invalidate the generation immediately, reject stale chunks and request cooperative stop. Emit `Cancelled` once the final output owner confirms the cutoff. Offer a separate `wait_released()` for engine resources. Derive delivered history from render receipts and report estimated hardware latency. [ADR 0005](adr/0005-cancellation-and-engine-release.md)
+- [x] Add bilingual pronunciation corpus with ordinary English words (hello, transformer), acronyms (API, GPU), mixed case (PyTorch, AlphaFold), numbers/units (5 mg/mL, v2.1), code identifiers and names. Separate cases intended to spell vs speak as words.
 - [ ] Freeze T0 upstream. Compare T1 grouping Latin runs; T2 pronunciation lexicon and acronym classification; T3 language-aware G2P only if compatible with model symbols; T4 marked language spans/segment-level synthesis with cross-language continuity tests. Keep patches small, review upstream licenses and propose upstream issue/PR if verified. No model fine-tuning in first pass.
 - [ ] Optional alternative multilingual TTS via sherpa-onnx; do not require it for baseline. Browser local NeuTTS is an explicit feasibility spike, not an advertised feature.
 
@@ -246,7 +246,7 @@ microphone → AEC/NS → 16k capture → ASR + fast VAD/EOU
 
 ## Tasks
 - [ ] Capture stays active during generation and playback. AEC uses time-aligned actual render reference (not synthesized but never played audio); disable redundant AEC if host provides verified one. Test headset, speakers, noise, mic gain, device changes and double-talk.
-- [ ] Fast path independent of the 320 ms ASR chunks. VAD or energy after AEC triggers a provisional pause. Use speech persistence and transcript evidence to distinguish a true interruption from a backchannel or cough. Bound the pause and resume from the render cursor on a false alarm.
+- [x] Fast path independent of the 320 ms ASR chunks. VAD or energy after AEC triggers a provisional pause. Use speech persistence and transcript evidence to distinguish a true interruption from a backchannel or cough. Bound the pause and resume from the render cursor on a false alarm.
 - [ ] Baseline policy B0: endpoint from TinyASR EOU + silence fallback and explicit thresholds, interrupt from fast VAD + confirmation; define WAIT, PREFILL (off by default for B0), COMMIT/RESPOND, PAUSE, RESUME, CANCEL/BARGE_IN, BACKCHANNEL. Log decision reason, confidence if available and version. Do not assume ASR EOU equals conversation EOT.
 - [ ] Orthogonal capture/turn/output states; unique generation and turn IDs. Capture remains live even when responder waits. Cancel generation and TTS concurrently, clear render buffer, reject stale tokens/PCM. Update context only with what was actually rendered plus explicit estimates/unknown.
 - [ ] `Responder` interface: streaming text delta, final/error/cancel, no provider required. Mock deterministic fixture responses; generic optional HTTP streaming adapter; Pi/Agent bridge intentionally external. Guard against duplicate response commits; speculative text drafts never execute state-changing tools.
@@ -279,7 +279,7 @@ Tracking issue: [#5](https://github.com/CaiZongyuan/speech-runtime/issues/5)
 - [ ] Versioned JSONL events, monotonic timestamps/sample indices, session/turn/utterance/segment/generation IDs, actual capture/render PCM references (audio optional), sample rates, revisions and commit/replace, VAD/EOU/turn probabilities, chosen action & reason, responder delta, TTS generated and playback cursor, pause/cancel, queue depth, errors/discontinuity.
 - [ ] Run manifest with repository commit, package lock, model and dataset revisions/checksums, hardware/OS, SIMD/backend, thread counts, config/seed, cold/warm state, real-time vs offline mode. Artifact schema: metrics.json, per-case JSONL, trace.jsonl, summary.md, optional consented audio.
 - [ ] Replay virtual clock uses only observations available at that time (no look-ahead); deterministic mock responder and recorded PCM order; separate event-level replay from raw audio end-to-end replay. Simulate jitter, queue backpressure, echo, pause/resume, failures. Test ordering, version, loss and equality of expected policy actions.
-- [ ] Proposed CLI: `speech bench asr|tts|duplex --manifest ...`, `speech replay --trace ... --policy ...`, `speech compare --baseline ... --candidate ...`. Stable exit codes and machine-readable outputs.
+- [x] CLI commands [with examples](EVALUATION.md): `speech bench asr|tts|duplex --manifest ...`, `speech replay --trace ... --policy ...`, `speech compare --baseline ... --candidate ...`. Stable exit codes and machine-readable outputs.
 - [ ] Measure CER/WER with fixed normalization; hotword specificity/recall; revision edit distance; ASR first/final delay; TTS TTFA generation and audible, RTF and naturalness; EOT false cutoff vs delay at fixed error budget; barge-in precision/recall & false interruptions, onset→pause/stop; p50/p95/p99 CPU/RSS, cold/warm model load, real-time factor, underrun count, queue high-water, soak. Report clip counts/uncertainty and hardware; distinguish compute time from algorithmic waiting and device buffering.
 - [ ] CI runs tiny public fixtures and invariants without weights; full bench on local declared devices/optional runners. Baseline reports versioned, reproducible instructions and raw per-case outcomes, no invented performance claims.
 - [ ] Offline replay cannot model how humans change behavior in response to a new agent policy; include a small consented live human A/B, particularly turn-taking and naturalness.
@@ -383,10 +383,10 @@ The shared [weight-free cancellation case](CORE.md#first-conformance-case) ancho
 
 ### Windows feasibility checks
 
-The first B0 reference host is Windows 11 x64, Core i7-12700H, 32 GiB RAM, CPU inference and WASAPI. Evaluate GPU acceleration later as a separate configuration. The following checks are pending. Run them alongside M0 so build failures surface before integration.
+The reference machine runs Windows 11 x64 with a Core i7-12700H, 32 GiB RAM, CPU inference and WASAPI. GPU acceleration remains a separate evaluation. [Current measurements](VALIDATION.md)
 
 - **Audio** — Measure capture and render separately. WASAPI estimates playback time from buffering. Log queue starvation directly and label estimated times in the trace. [CPAL timing](https://github.com/RustAudio/cpal/blob/371bcadeaae13d0f8f05a78da10f324c745fa83c/src/host/wasapi/stream.rs#L1092)
-- **Echo cancellation** — Verify bindgen, native linking and a synthetic 10 ms render/capture loop on a DSP worker. Check the bundled build’s Meson and archive assumptions on MSVC independently. [APM build script](https://github.com/tonarino/webrtc-audio-processing/blob/07b220c62ab57f3a2bd16f03dc6efae599d251aa/webrtc-audio-processing-sys/build.rs)
+- **Echo cancellation** — The current desktop build uses the Rust port Sonora 0.3.0. Its synthetic 10 ms loopback test passes. Actual speaker leakage, device changes and double-talk remain to be measured. [DSP setup](AUDIO.md#echo-cancellation-on-a-dsp-worker)
 - **Synthesis** — The upstream top-level build can skip Mini 1 when Clang is missing. Probe `runtime/` directly with `-T ClangCL -DNEUTTS_SHARED=ON -DNEUTTS_TELEMETRY_DEFAULT=-1` and call `neutts_version()` from the DLL before loading weights. [Top-level check](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/CMakeLists.txt#L38) · [Runtime requirements](https://github.com/neuphonic/neutts/blob/508ae30ef672c0c523365d1671fbbd29851ada4d/runtime/CMakeLists.txt#L73)
 
 ### Development and demo hosts

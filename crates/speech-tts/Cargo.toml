@@ -1,0 +1,25 @@
+[package]
+name = "speech-tts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+neutts = ["dep:libloading"]
+
+[dependencies]
+speech-core.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+libloading = { version = "=0.8.9", optional = true }
+
+[target.'cfg(target_env = "msvc")'.dev-dependencies]
+find-msvc-tools = "=0.1.15"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
