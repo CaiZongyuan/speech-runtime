@@ -4,11 +4,13 @@
     any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 
+mod apm;
 mod callback;
+mod reference;
 mod wav;
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter};
+use std::io::BufReader;
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,13 +19,15 @@ use cpal::{
     Device, FromSample, Sample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig,
     SupportedStreamConfigRange,
 };
-use hound::{WavReader, WavWriter};
+use hound::WavReader;
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::Serialize;
 use thiserror::Error;
 
+pub use apm::{APM_AVAILABLE, EchoCanceller};
 use callback::{Monitor, TIMEOUT, stream_state};
 pub use callback::{StreamStats, Timestamp};
+pub use reference::{RenderBlock, RenderReference};
 
 #[derive(Debug, Error)]
 pub enum AudioError {
@@ -43,6 +47,18 @@ pub enum AudioError {
     InvalidDuration,
     #[error("{0}")]
     InvalidPcm(&'static str),
+    #[error("audio visitor failed: {0}")]
+    Visitor(String),
+    #[error("playback cancelled")]
+    Cancelled,
+    #[error("playback failed previously, reopen the output device")]
+    PlaybackFailed,
+    #[error("echo cancellation requires the speech-audio/apm feature")]
+    ApmUnavailable,
+    #[error("audio processing failed: {0}")]
+    Apm(String),
+    #[error("render reference lost continuity at device frame {0}")]
+    ReferenceLost(u64),
     #[error("file I/O failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("WAV I/O failed: {0}")]
@@ -63,7 +79,8 @@ pub struct DeviceInfo {
     pub default_output: bool,
 }
 
-/// The negotiated device format, file duration and callback observations.
+/// Device format and callback observations. The WAV fields also describe
+/// worker-side PCM for in-memory capture and playback.
 #[derive(Debug, Serialize)]
 pub struct AudioReport {
     pub device_id: String,
@@ -193,6 +210,9 @@ macro_rules! dispatch {
     };
 }
 
+mod playback;
+pub use playback::{PcmPlayer, PlaybackCancellation};
+
 /// Record into a new 16 kHz mono PCM16 file. Blocks the caller through
 /// finalization. A missing ID selects the system default input.
 pub fn record(
@@ -200,18 +220,58 @@ pub fn record(
     duration: Duration,
     device_id: Option<&str>,
 ) -> Result<AudioReport, AudioError> {
-    let frames = wav::recording_frames(duration)?;
+    wav::recording_frames(duration)?;
     wav::save(path.as_ref(), |writer| {
-        let endpoint = Endpoint::open(Direction::Input, device_id)?;
-        let stats = dispatch!(endpoint, capture, frames, writer)?;
-        Ok(endpoint.report(wav::RATE, frames, false, stats))
+        visit_mic_16k(duration, device_id, |mono| {
+            for &sample in mono {
+                writer.write_sample(i16::from_sample(sample.clamp(-1.0, 1.0)))?;
+            }
+            Ok(())
+        })
     })
+}
+
+/// Downmix and resample a WAV on this worker. The visitor borrows 10 ms
+/// of mono float PCM per call, with a possible short tail. Returns the
+/// number of output frames. A visitor error stops reading immediately.
+pub fn visit_wav_16k(
+    path: impl AsRef<Path>,
+    visit: impl FnMut(&[f32]) -> Result<(), AudioError>,
+) -> Result<u64, AudioError> {
+    let mut reader = WavReader::open(path)?;
+    wav::validate(&reader)?;
+    let rate = reader.spec().sample_rate;
+    let frames = u64::from(reader.duration());
+    let output_frames = (frames * u64::from(wav::RATE)).div_ceil(u64::from(rate));
+    wav::convert::<{ wav::TEN_MS }>(
+        rate,
+        frames,
+        wav::RATE,
+        output_frames,
+        |mono| wav::read_mono(&mut reader, mono),
+        visit,
+    )?;
+    Ok(output_frames)
+}
+
+/// Capture directly into the same worker-side visitor as [visit_wav_16k].
+/// The CPAL callback only enqueues native samples. Slow visitors can cause
+/// [AudioError::Overrun]. Return an error to stop and release the stream.
+pub fn visit_mic_16k(
+    duration: Duration,
+    device_id: Option<&str>,
+    mut visit: impl FnMut(&[f32]) -> Result<(), AudioError>,
+) -> Result<AudioReport, AudioError> {
+    let frames = wav::recording_frames(duration)?;
+    let endpoint = Endpoint::open(Direction::Input, device_id)?;
+    let stats = dispatch!(endpoint, capture, frames, &mut visit)?;
+    Ok(endpoint.report(wav::RATE, frames, false, stats))
 }
 
 fn capture<T>(
     endpoint: &Endpoint,
     wav_frames: u64,
-    writer: &mut WavWriter<BufWriter<&File>>,
+    visit: &mut impl FnMut(&[f32]) -> Result<(), AudioError>,
 ) -> Result<StreamStats, AudioError>
 where
     T: SizedSample + Send + 'static,
@@ -231,24 +291,24 @@ where
         Some(TIMEOUT),
     )?;
     stream.play()?;
-    record_queue(config, frames, wav_frames, rx, &mut monitor, writer)?;
+    capture_queue(config, frames, wav_frames, rx, &mut monitor, visit)?;
     monitor.finish(stream)
 }
 
-fn record_queue<T: Sample>(
+fn capture_queue<T: Sample>(
     config: StreamConfig,
     frames: u64,
     wav_frames: u64,
     mut rx: Consumer<T>,
     monitor: &mut Monitor,
-    writer: &mut WavWriter<BufWriter<&File>>,
+    visit: impl FnMut(&[f32]) -> Result<(), AudioError>,
 ) -> Result<(), AudioError>
 where
     f32: FromSample<T>,
 {
     let channels = usize::from(config.channels);
     let mut buffer = Vec::new();
-    wav::convert(
+    wav::convert::<{ wav::TEN_MS }>(
         config.sample_rate,
         frames,
         wav::RATE,
@@ -259,12 +319,7 @@ where
             let samples = buffer.iter().map(|&sample| Ok(f32::from_sample(sample)));
             wav::downmix(mono, channels, samples)
         },
-        |mono| {
-            for &sample in mono {
-                writer.write_sample(i16::from_sample(sample.clamp(-1.0, 1.0)))?;
-            }
-            Ok(())
-        },
+        visit,
     )
 }
 
@@ -320,7 +375,7 @@ fn play_queue<T: Sample + FromSample<f32>>(
     let channels = usize::from(config.channels);
     let mut buffer = vec![T::EQUILIBRIUM; wav::BLOCK * channels];
     let mut started = false;
-    wav::convert(
+    wav::convert::<{ wav::BLOCK }>(
         reader.spec().sample_rate,
         u64::from(reader.duration()),
         config.sample_rate,
@@ -328,9 +383,7 @@ fn play_queue<T: Sample + FromSample<f32>>(
         |out| wav::read_mono(reader, out),
         |mono| {
             let data = &mut buffer[..mono.len() * channels];
-            for (frame, &sample) in data.chunks_exact_mut(channels).zip(mono) {
-                frame.fill(T::from_sample(sample.clamp(-1.0, 1.0_f32.next_down())));
-            }
+            interleave(mono, channels, data);
             // Pre-fill before starting. For a short file the entire clip fits.
             if !started && tx.slots() < data.len() {
                 start()?;
@@ -343,6 +396,12 @@ fn play_queue<T: Sample + FromSample<f32>>(
         start()?;
     }
     Ok(())
+}
+
+fn interleave<T: Sample + FromSample<f32>>(mono: &[f32], channels: usize, data: &mut [T]) {
+    for (frame, &sample) in data.chunks_exact_mut(channels).zip(mono) {
+        frame.fill(T::from_sample(sample.clamp(-1.0, 1.0_f32.next_down())));
+    }
 }
 
 #[cfg(test)]
