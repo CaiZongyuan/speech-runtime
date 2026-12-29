@@ -29,6 +29,9 @@ use std::{
 
 #[derive(Args)]
 pub struct Talk {
+    /// Opt in to a new local file containing policy observations without PCM or text.
+    #[arg(long)]
+    turn_trace: Option<std::path::PathBuf>,
     /// Capture microphone audio and play replies for this session.
     #[arg(long, required = true)]
     mic: bool,
@@ -44,9 +47,9 @@ pub struct Talk {
     /// Post-AEC voice threshold in normalized RMS units.
     #[arg(long, default_value_t = 0.015)]
     minimum_rms: f32,
-    /// Estimated age of the first microphone sample at the DSP worker.
-    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u16).range(0..=500))]
-    mic_delay_ms: u16,
+    /// Optional calibration override for the age of capture at the DSP worker.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(0..=500))]
+    mic_delay_ms: Option<u16>,
     /// Offline mock reply for each committed turn.
     #[arg(long)]
     reply: Option<String>,
@@ -126,11 +129,11 @@ struct Capture {
 }
 
 impl Capture {
-    fn clean(&mut self, samples: &[f32], mic_delay_ms: u16) -> Result<[f32; 160]> {
+    fn clean(&mut self, samples: &[f32], capture: Instant) -> Result<[f32; 160]> {
         let mut input = [0.; 160];
         input[..samples.len()].copy_from_slice(samples);
         let mut render = [0.; 160];
-        let mut delay = mic_delay_ms;
+        let mut delay = 0;
         loop {
             if self.reference.is_none() {
                 self.reference = self.references.try_recv().ok();
@@ -142,10 +145,6 @@ impl Capture {
                 Poll::Pending => break,
                 Poll::Ready(None) => self.reference = None,
                 Poll::Ready(Some(block)) => {
-                    // The player predicts presentation on the host monotonic
-                    // clock. The microphone visitor has no per-block timestamp.
-                    let now = Instant::now();
-                    let capture = now - Duration::from_millis(u64::from(mic_delay_ms));
                     if block.predicted_playback < capture {
                         self.late_reference_blocks += 1;
                     }
@@ -167,8 +166,17 @@ impl Capture {
         Ok(clean)
     }
 
-    fn tick(&mut self, args: &Talk, control: &Mutex<Control>, samples: &[f32]) -> Result<()> {
-        let block = self.clean(samples, args.mic_delay_ms)?;
+    fn tick(
+        &mut self,
+        args: &Talk,
+        control: &Mutex<Control>,
+        samples: &[f32],
+        captured: Instant,
+    ) -> Result<()> {
+        let capture = args.mic_delay_ms.map_or(captured, |ms| {
+            Instant::now() - Duration::from_millis(u64::from(ms))
+        });
+        let block = self.clean(samples, capture)?;
         let at_ms = self.frame / 160 * BLOCK_MS;
         let voiced = voiced_16k(&block, args.minimum_rms);
         if voiced {
@@ -213,7 +221,25 @@ pub fn run(args: Talk) -> Result<()> {
     let (jobs, requests) = sync_channel(1);
     let (trace, events) = sync_channel(128);
     let (ready, startup) = sync_channel(2);
-    let control = Mutex::new(Control::new(jobs, trace)?);
+    let mut control = Control::new(jobs, trace)?;
+    let recorder = args
+        .turn_trace
+        .as_deref()
+        .map(|path| crate::turn_trace::Recorder::new(path, false))
+        .transpose()?;
+    let control_log = recorder.map(|mut writer| {
+        let (sender, receiver) = sync_channel(256);
+        control.turns = Some(sender);
+        thread::spawn(move || {
+            for (observation, action) in receiver {
+                writer
+                    .append(observation, action)
+                    .map_err(|err| err.to_string())?;
+            }
+            Ok::<_, String>(writer)
+        })
+    });
+    let control = Mutex::new(control);
     let mut capture = Capture {
         echo: EchoCanceller::new()?,
         reference: None,
@@ -255,12 +281,12 @@ pub fn run(args: Talk) -> Result<()> {
             .map_err(|e| e.to_string())
         });
         let result = if startup.recv().is_ok() && startup.recv().is_ok() {
-            audio::visit_mic_16k(duration, args.device.as_deref(), |samples| {
+            audio::visit_mic_16k_timed(duration, args.device.as_deref(), |samples, captured| {
                 if asr.is_finished() || worker.is_finished() {
                     return Err(AudioError::Visitor("live worker exited".into()));
                 }
                 capture
-                    .tick(&args, &control, samples)
+                    .tick(&args, &control, samples, captured)
                     .map_err(|e| AudioError::Visitor(e.to_string()))
             })
         } else {
@@ -276,6 +302,9 @@ pub fn run(args: Talk) -> Result<()> {
     let settled = state.idle();
     let trace_failed = state.trace_failed;
     drop(state);
+    let recorder = control_log
+        .map(|handle| handle.join().map_err(|_| "policy trace worker panicked")?)
+        .transpose()?;
     logger.join().map_err(|_| "live trace worker panicked")??;
     recognition.map_err(|_| "live ASR worker panicked")??;
     playback.map_err(|_| "live reply worker panicked")??;
@@ -291,6 +320,9 @@ pub fn run(args: Talk) -> Result<()> {
     )?;
     if report.stats.clock_discontinuities != 0 {
         return Err("live capture clock discontinuity".into());
+    }
+    if let Some(writer) = recorder {
+        writer.finish()?;
     }
     Ok(())
 }

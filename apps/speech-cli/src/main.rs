@@ -24,6 +24,7 @@ mod recognition;
 #[cfg(all(feature = "neutts", not(target_family = "wasm")))]
 mod synthesis;
 mod trace;
+mod turn_trace;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use speech_runtime::dictation::Dictionary;
@@ -56,6 +57,9 @@ enum Command {
     Replay {
         #[arg(long)]
         trace: PathBuf,
+        /// Select fixed-vad-eou-v1 for a turn observation trace.
+        #[arg(long)]
+        policy: Option<String>,
     },
     /// List or verify a local lockfile, including auxiliary model assets.
     #[cfg(not(target_family = "wasm"))]
@@ -73,7 +77,10 @@ enum Command {
         terms: Terms,
     },
     /// Simulate a two-turn conversation including a false pause and a real interruption.
-    Duplex,
+    Duplex {
+        #[arg(long)]
+        trace: Option<PathBuf>,
+    },
     /// Transcribe a WAV and synthesize one local streaming reply into a new WAV.
     #[cfg(all(
         feature = "engines",
@@ -161,7 +168,13 @@ fn print_json(value: &impl serde::Serialize) -> Result<()> {
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Conformance { trace: path } => print_json(&trace::conformance(path.as_deref())?),
-        Command::Replay { trace: path } => print_json(&trace::replay(&path)?),
+        Command::Replay {
+            trace: path,
+            policy,
+        } => match policy {
+            Some(version) => print_json(&turn_trace::replay(&path, &version)?),
+            None => print_json(&trace::replay(&path)?),
+        },
         #[cfg(not(target_family = "wasm"))]
         Command::Models { action, manifest } => match action {
             #[cfg(feature = "fetch")]
@@ -186,7 +199,7 @@ fn run(command: Command) -> Result<()> {
                 "hints": dict.asr_hints(project),
             }))
         }
-        Command::Duplex => conversation::simulate(),
+        Command::Duplex { trace } => conversation::simulate(trace.as_deref()),
         #[cfg(all(
             feature = "engines",
             any(target_os = "windows", target_os = "linux", target_os = "macos")

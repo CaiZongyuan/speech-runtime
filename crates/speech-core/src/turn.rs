@@ -26,6 +26,11 @@ impl Default for Thresholds {
 }
 
 /// Text evidence available for this utterance at the current observation time.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Evidence {
     #[default]
@@ -36,6 +41,11 @@ pub enum Evidence {
     Words,
 }
 
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Observation {
     pub at_ms: u64,
@@ -47,8 +57,8 @@ pub struct Observation {
 
 #[cfg_attr(
     feature = "serde",
-    derive(serde::Serialize),
-    serde(tag = "kind", rename_all = "snake_case")
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -62,7 +72,7 @@ pub enum Action {
 
 #[cfg_attr(
     feature = "serde",
-    derive(serde::Serialize),
+    derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "snake_case")
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -274,8 +274,12 @@ fn ten_ms_post_echo_input_reports_the_first_unaccepted_asr_frame() {
         reference_blocks: 0,
         late_reference_blocks: 0,
     };
-    capture.tick(&args, &control, &[0.; 160]).unwrap();
-    let error = capture.tick(&args, &control, &[0.; 160]).unwrap_err();
+    capture
+        .tick(&args, &control, &[0.; 160], Instant::now())
+        .unwrap();
+    let error = capture
+        .tick(&args, &control, &[0.; 160], Instant::now())
+        .unwrap_err();
     assert!(error.to_string().contains("frame 160"));
     assert_eq!(input.try_recv().unwrap(), [0.; 160]);
     assert!(control.lock().unwrap().idle());

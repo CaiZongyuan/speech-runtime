@@ -8,20 +8,26 @@ use speech_runtime::{
 };
 
 /// Synthetic 10 ms observations and fake sink. The policy and scheduler are the SDK's.
-pub fn simulate() -> Result<()> {
+pub fn simulate(path: Option<&std::path::Path>) -> Result<()> {
+    let mut recorder = path
+        .map(|p| crate::turn_trace::Recorder::new(p, true))
+        .transpose()?;
     let mut session = DuplexSession::new(SessionId(1), Thresholds::default(), 2)?;
     let mut responder = MockResponder("Local reply.".to_owned());
     let mut pending = None;
     let mut actions = 0;
     for tick in 0..121 {
         let at_ms = tick * 10;
-        let voiced = matches!(tick,0..=14|38..=42|67..=89);
+        let voiced = matches!(tick, 0..=14 | 38..=42 | 67..=89);
         let evidence = match tick {
             12 | 74 => Evidence::Words,
             42 => Evidence::Backchannel,
             _ => Evidence::None,
         };
         let step = session.observe(at_ms, voiced, evidence, matches!(tick, 14 | 89))?;
+        if let Some(recorder) = &mut recorder {
+            recorder.append(step.observation, step.action)?;
+        }
         if step.action == Action::Wait {
             continue;
         }
@@ -67,6 +73,9 @@ pub fn simulate() -> Result<()> {
     }
     if !session.is_idle() || actions != 6 {
         return Err("unexpected duplex state".into());
+    }
+    if let Some(recorder) = recorder {
+        recorder.finish()?;
     }
     Ok(())
 }

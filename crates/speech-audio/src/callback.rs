@@ -63,6 +63,37 @@ pub(crate) struct Callback {
     output_frames: u64,
     drain_until: Option<u64>,
     result: Producer<Result<StreamStats, AudioError>>,
+    capture_times: Option<Producer<(u64, Instant)>>,
+}
+
+/// Resampler lookahead can consume samples from several device callbacks.
+/// Select the timestamp covering the first sample of each output block.
+pub(crate) struct CaptureClock {
+    timestamps: Consumer<(u64, Instant)>,
+    anchor: Option<(u64, Instant)>,
+    rate: u32,
+}
+
+impl CaptureClock {
+    pub(crate) fn at(&mut self, frame_16k: u64) -> Result<Instant, AudioError> {
+        let first_frame = frame_16k * u64::from(self.rate) / 16_000;
+        while self
+            .timestamps
+            .peek()
+            .is_ok_and(|&(frame, _)| frame <= first_frame)
+        {
+            self.anchor = self.timestamps.pop().ok();
+        }
+        let error = AudioError::CaptureDiscontinuity { first_frame };
+        let Some((frame, when)) = self.anchor else {
+            return Err(error);
+        };
+        when.checked_add(Duration::from_nanos(frame_ns(
+            first_frame - frame,
+            self.rate,
+        )))
+        .ok_or(error)
+    }
 }
 
 pub(crate) struct Monitor {
@@ -94,6 +125,7 @@ pub(crate) fn stream_state(
         output_frames: 0,
         drain_until: None,
         result,
+        capture_times: None,
     };
     let monitor = Monitor {
         result: results,
@@ -111,6 +143,16 @@ pub(crate) fn stream_state(
 }
 
 impl Callback {
+    pub(crate) fn capture_clock(&mut self) -> CaptureClock {
+        let (tx, timestamps) = RingBuffer::new(256);
+        self.capture_times = Some(tx);
+        CaptureClock {
+            timestamps,
+            anchor: None,
+            rate: self.rate,
+        }
+    }
+
     pub(crate) fn capture<T: Copy>(
         &mut self,
         queue: &mut Producer<T>,
@@ -125,7 +167,12 @@ impl Callback {
         // Check the clock before publishing samples. A worker can consume an
         // enqueued block concurrently, well before the report is available.
         let stamp = self.timestamp(start, timestamp.capture, timestamp.callback, frames);
-        if self.clock_broke(stamp) {
+        let captured = start.checked_sub(timestamp.callback.duration_since(timestamp.capture));
+        if self.clock_broke(stamp)
+            || self.capture_times.as_mut().is_some_and(|tx| {
+                captured.is_none_or(|when| tx.push((stamp.first_frame, when)).is_err())
+            })
+        {
             self.remaining = 0;
             let _ = self.result.push(Err(AudioError::CaptureDiscontinuity {
                 first_frame: stamp.first_frame,
@@ -418,6 +465,24 @@ mod tests {
             callback: StreamInstant::from_millis(ms),
             playback: StreamInstant::from_millis(ms + 20),
         }
+    }
+
+    #[test]
+    fn worker_maps_resampled_offsets_to_their_own_capture_callback() {
+        let (mut callback, _, _) = stream_state(1, 48_000, 1440, 1440);
+        let mut clock = callback.capture_clock();
+        let (mut tx, _rx) = RingBuffer::new(1440);
+        let before = Instant::now();
+        callback.capture(&mut tx, &[0; 960], input(100));
+        callback.capture(&mut tx, &[0; 480], input(120));
+        let after = Instant::now();
+        let first = clock.at(0).unwrap();
+        let second = clock.at(160).unwrap();
+        let third = clock.at(320).unwrap();
+        assert_eq!(second.duration_since(first), Duration::from_millis(10));
+        let window = before..=after;
+        assert!(window.contains(&(first + Duration::from_millis(10))));
+        assert!(window.contains(&(third + Duration::from_millis(10))));
     }
 
     #[test]

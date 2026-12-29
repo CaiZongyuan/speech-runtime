@@ -31,6 +31,16 @@ jobs:
       - run: cargo run --locked -p speech-cli -- replay --trace benchmarks/fixtures/cancellation-v1.jsonl
       - run: cargo run --locked -p speech-cli -- duplex
       - if: runner.os == 'Linux'
+        name: Exercise the offline Python SDK and corpus validation
+        env:
+          PYTHONPATH: bindings/python/src
+        run: |
+          cargo build --locked -p speech-cli --features tinyasr
+          cargo rustc --locked -p speech-ffi --lib --crate-type cdylib
+          export SPEECH_TEST_PCM_LIBRARY="$PWD/target/debug/libspeech_ffi.so"
+          SPEECH_TEST_CLI="$PWD/target/debug/speech" python3 -m unittest discover -s bindings/python/tests
+          python3 -m unittest discover -s benchmarks/asr
+      - if: runner.os == 'Linux'
         name: Score the synthetic fixtures
         run: |
           cargo run --locked -p speech-cli -- bench asr --manifest benchmarks/evaluation/asr.json --out runs/asr
@@ -54,8 +64,9 @@ jobs:
         include:
           - {os: ubuntu-latest, target: wasm32-unknown-unknown, package: speech-wasm}
           - {os: ubuntu-latest, target: aarch64-linux-android, package: speech-ffi}
-          - {os: macos-latest, target: aarch64-apple-ios, package: speech-ffi}
-          - {os: macos-latest, target: aarch64-apple-ios-sim, package: speech-ffi}
+          # Both iOS targets cross-link ARM64. Keep the native macOS suite on Apple Silicon.
+          - {os: macos-15-intel, target: aarch64-apple-ios, package: speech-ffi}
+          - {os: macos-15-intel, target: aarch64-apple-ios-sim, package: speech-ffi}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6.0.2

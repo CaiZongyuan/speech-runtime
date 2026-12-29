@@ -12,7 +12,7 @@ mod wav;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -264,6 +264,16 @@ pub fn visit_mic_16k(
     device_id: Option<&str>,
     mut visit: impl FnMut(&[f32]) -> Result<(), AudioError>,
 ) -> Result<AudioReport, AudioError> {
+    visit_mic_16k_timed(duration, device_id, |samples, _| visit(samples))
+}
+
+/// Like [visit_mic_16k], with the first sample's estimated capture instant
+/// derived from the CPAL stream clock and the host callback timestamp.
+pub fn visit_mic_16k_timed(
+    duration: Duration,
+    device_id: Option<&str>,
+    mut visit: impl FnMut(&[f32], Instant) -> Result<(), AudioError>,
+) -> Result<AudioReport, AudioError> {
     let frames = wav::recording_frames(duration)?;
     let endpoint = Endpoint::open(Direction::Input, device_id)?;
     let stats = dispatch!(endpoint, capture, frames, &mut visit)?;
@@ -273,7 +283,7 @@ pub fn visit_mic_16k(
 fn capture<T>(
     endpoint: &Endpoint,
     wav_frames: u64,
-    visit: &mut impl FnMut(&[f32]) -> Result<(), AudioError>,
+    visit: &mut impl FnMut(&[f32], Instant) -> Result<(), AudioError>,
 ) -> Result<StreamStats, AudioError>
 where
     T: SizedSample + Send + 'static,
@@ -286,6 +296,7 @@ where
     let capacity = rate as usize / 4;
     let (mut tx, rx) = RingBuffer::new(capacity * channels);
     let (mut callback, errors, mut monitor) = stream_state(channels, rate, frames, capacity);
+    let mut clock = callback.capture_clock();
     let stream = endpoint.device.build_input_stream::<T, _, _>(
         config,
         move |data, info| callback.capture(&mut tx, data, info.timestamp()),
@@ -293,7 +304,12 @@ where
         Some(TIMEOUT),
     )?;
     stream.play()?;
-    capture_queue(config, frames, wav_frames, rx, &mut monitor, visit)?;
+    let mut first = 0;
+    capture_queue(config, frames, wav_frames, rx, &mut monitor, |samples| {
+        let captured = clock.at(first)?;
+        first += samples.len() as u64;
+        visit(samples, captured)
+    })?;
     monitor.finish(stream)
 }
 

@@ -4,7 +4,7 @@ use speech_runtime::{
     Event, Receipt, RequestId, SegmentId, SessionId, SpeechError, Ticket,
     audio::PlaybackCancellation,
     duplex::DuplexSession,
-    turn::{Action, Evidence, POLICY_VERSION, Thresholds},
+    turn::{Action, Evidence, Observation, POLICY_VERSION, Thresholds},
 };
 use std::{collections::VecDeque, sync::mpsc::SyncSender};
 
@@ -56,6 +56,7 @@ pub(super) struct Control<S = PlaybackCancellation> {
     waiting: Option<Job>,
     output: Option<Output<S>>,
     trace: SyncSender<Value>,
+    pub(super) turns: Option<SyncSender<(Observation, Action)>>,
     pub trace_failed: bool,
     at_ms: u64,
 }
@@ -68,6 +69,7 @@ impl<S: SinkControl> Control<S> {
             waiting: None,
             output: None,
             trace,
+            turns: None,
             trace_failed: false,
             at_ms: 0,
         })
@@ -98,6 +100,13 @@ impl<S: SinkControl> Control<S> {
         self.at_ms = at_ms;
         self.progress()?;
         let step = self.session.observe(at_ms, voiced, evidence, eou)?;
+        if self
+            .turns
+            .as_ref()
+            .is_some_and(|turns| turns.try_send((step.observation, step.action)).is_err())
+        {
+            self.trace_failed = true;
+        }
         if step.action == Action::Wait {
             return Ok(step.action);
         }

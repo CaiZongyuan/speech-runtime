@@ -7,6 +7,7 @@ use crate::{
 
 #[derive(Debug)]
 pub struct Step {
+    pub observation: Observation,
     pub action: Action,
     /// Reply affected by this decision, including after invalidation.
     pub request: Option<RequestId>,
@@ -73,14 +74,15 @@ impl DuplexSession {
     ) -> Result<Step, DuplexError> {
         // A Busy admission must leave the observation and its turn ID retryable.
         let mut next_policy = self.policy.clone();
+        let observation = Observation {
+            at_ms,
+            voiced,
+            evidence,
+            eou,
+            replying: self.active.is_some(),
+        };
         let action = next_policy
-            .observe(Observation {
-                at_ms,
-                voiced,
-                evidence,
-                eou,
-                replying: self.active.is_some(),
-            })
+            .observe(observation)
             .map_err(DuplexError::Policy)?;
         let mut request = self.active.as_ref().map(Ticket::id);
         let mut events = Vec::new();
@@ -102,6 +104,7 @@ impl DuplexSession {
         }
         self.policy = next_policy;
         Ok(Step {
+            observation,
             action,
             request,
             events,
