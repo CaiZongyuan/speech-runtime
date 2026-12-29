@@ -176,6 +176,11 @@ impl Scheduler {
         self.jobs.is_empty()
     }
 
+    /// True while engine work or an output receipt is outstanding for this ID.
+    pub fn contains(&self, request: RequestId) -> bool {
+        self.jobs.iter().any(|job| job.ticket.id() == request)
+    }
+
     pub fn waiting(&self) -> usize {
         self.jobs
             .iter()

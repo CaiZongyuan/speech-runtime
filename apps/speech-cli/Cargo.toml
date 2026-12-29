@@ -12,14 +12,27 @@ path = "src/main.rs"
 
 [features]
 native = ["speech-runtime/native"]
+tinyasr = ["native", "speech-runtime/tinyasr"]
+engines = ["tinyasr", "neutts", "apm"]
+apm = ["native", "speech-runtime/apm"]
+neutts = ["speech-runtime/neutts", "dep:hound", "dep:tempfile"]
+http-responder = ["speech-runtime/http-responder"]
 
 [dependencies]
+clap = { version = "=4.5.54", features = ["derive"] }
+speech-bench = { path = "../../crates/speech-bench" }
 speech-runtime = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+hound = { version = "=3.5.1", optional = true }
+tempfile = { version = "=3.27.0", default-features = false, optional = true }
 speech-models = { workspace = true, features = ["manifest"] }
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
