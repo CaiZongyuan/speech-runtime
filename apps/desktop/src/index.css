@@ -258,6 +258,7 @@ aside > .line {
   min-height: 32px;
 }
 .speech-controls,
+.shortcut,
 .terms,
 .terms [data-slot="field"] {
   display: flex;
@@ -269,6 +270,14 @@ aside > .line {
   font-size: 12px;
   border-bottom: 1px solid var(--color-border);
   padding-bottom: 20px;
+}
+.shortcut textarea {
+  margin: 0;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.preferences .shortcut h2 {
+  margin-bottom: 0;
 }
 .speech-controls > h2 {
   margin-top: 14px;

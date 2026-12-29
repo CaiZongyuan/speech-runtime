@@ -2,6 +2,18 @@ export const languages = { en: "English", "zh-Hans": "简体中文", "zh-Hant": 
 export type Locale = keyof typeof languages
 
 const en = {
+  shortcut: "Windows push-to-talk",
+  shortcutHint: "Enable for this session to use the selected microphone and recognition language across apps. Hold to dictate. Release to insert cleaned text once in the same verified Windows edit field. Other destinations keep a draft. Esc cancels.",
+  enableShortcut: "Enable global shortcut",
+  disableShortcut: "Disable shortcut",
+  shortcutStatus: {
+    ready: "Ready to dictate", finishing: "Finishing…",
+    inserted: "Inserted · Ready", cancelled: "Cancelled · Ready", protected: "Protected field · Ready",
+  },
+  shortcutDraft: "Shortcut draft",
+  reviewShortcut: "Shortcut disabled. Check the original field before using this text. Insertion was unconfirmed.",
+  appendShortcut: "Append to draft",
+  dismissShortcut: "Discard text",
   capture: "Speech to text",
   recognition: "Recognition language",
   microphone: "Microphone",
@@ -33,6 +45,7 @@ const en = {
   project: "Active project",
   termsHint: "Global entries and matching project entries apply to cleanup, recognition hints and pronunciation. Leave blank for global entries only.",
   faults: {
+    shortcut: "Shortcut or overlay unavailable. Check for shortcut conflicts and try again.",
     asr_model: "Check the local TinyASR library and models for this language.",
     tts_model: "Check the local NeuTTS library, models and voice settings.",
     device: "Audio device unavailable. Check permissions and refresh the device list.",
@@ -118,6 +131,18 @@ export type Labels = typeof en
 export const labels: Record<Locale, Labels> = {
   en,
   "zh-Hans": {
+    shortcut: "Windows 按住说话",
+    shortcutHint: "在本次会话中跨应用使用所选的麦克风和识别语言。按住快捷键听写，松开后仅向通过验证的原 Windows 编辑框插入一次整理后的文字。其他情况保留草稿。按 Esc 取消。",
+    enableShortcut: "启用全局快捷键",
+    disableShortcut: "停用快捷键",
+    shortcutStatus: {
+      ready: "已就绪", finishing: "正在完成识别…",
+      inserted: "已插入 · 已就绪", cancelled: "已取消 · 已就绪", protected: "受保护的输入框 · 已就绪",
+    },
+    shortcutDraft: "快捷键听写草稿",
+    reviewShortcut: "快捷键已停用。未能确认插入结果，使用这段文字前请先检查原输入框。",
+    appendShortcut: "追加到草稿",
+    dismissShortcut: "丢弃文字",
     capture: "语音转文字",
     recognition: "识别语言",
     microphone: "麦克风",
@@ -149,6 +174,7 @@ export const labels: Record<Locale, Labels> = {
     project: "当前项目",
     termsHint: "全局词条和当前项目的词条用于文本整理、识别热词和发音。留空仅使用全局词条。",
     faults: {
+      shortcut: "快捷键或悬浮窗不可用。请检查快捷键冲突后重试。",
       asr_model: "请检查本地 TinyASR 动态库和所选语言的模型。",
       tts_model: "请检查本地 NeuTTS 动态库、模型和音色设置。",
       device: "音频设备不可用。请检查权限并刷新设备列表。",
@@ -231,6 +257,18 @@ export const labels: Record<Locale, Labels> = {
     missing: "偏好设置仅在本次会话生效。",
   },
   "zh-Hant": {
+    shortcut: "Windows 按住說話",
+    shortcutHint: "在本次工作階段中跨應用程式使用所選的麥克風和辨識語言。按住快速鍵聽寫，放開後僅向通過驗證的原 Windows 編輯框插入一次整理後的文字。其他情況保留草稿。按 Esc 取消。",
+    enableShortcut: "啟用全域快速鍵",
+    disableShortcut: "停用快速鍵",
+    shortcutStatus: {
+      ready: "已就緒", finishing: "正在完成辨識…",
+      inserted: "已插入 · 已就緒", cancelled: "已取消 · 已就緒", protected: "受保護的輸入框 · 已就緒",
+    },
+    shortcutDraft: "快速鍵聽寫草稿",
+    reviewShortcut: "快速鍵已停用。無法確認插入結果，使用這段文字前請先檢查原輸入框。",
+    appendShortcut: "附加到草稿",
+    dismissShortcut: "捨棄文字",
     capture: "語音轉文字",
     recognition: "辨識語言",
     microphone: "麥克風",
@@ -262,6 +300,7 @@ export const labels: Record<Locale, Labels> = {
     project: "目前專案",
     termsHint: "全域詞條和目前專案的詞條用於文字整理、辨識熱詞和發音。留空僅使用全域詞條。",
     faults: {
+      shortcut: "快速鍵或浮動視窗無法使用。請檢查快速鍵衝突後再試一次。",
       asr_model: "請檢查本機 TinyASR 程式庫和所選語言的模型。",
       tts_model: "請檢查本機 NeuTTS 程式庫、模型和音色設定。",
       device: "無法使用音訊裝置。請檢查權限並重新整理裝置清單。",

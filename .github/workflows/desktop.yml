@@ -1,0 +1,31 @@
+name: Windows demo
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.98.0
+      CARGO_BUILD_JOBS: 3
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.18.0'
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt,clippy --no-self-update
+      - run: cargo fmt --manifest-path native/Cargo.toml --all --check
+      - run: cargo clippy --manifest-path native/Cargo.toml --features push-to-talk --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path native/Cargo.toml --features push-to-talk --locked
+      - run: cargo build --manifest-path native/Cargo.toml --features push-to-talk --locked

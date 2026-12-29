@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   build: {
+    license: { fileName: "dependencies.md" },
     rolldownOptions: {
       output: {
         // The native resource handler embeds one JavaScript entry for offline use.

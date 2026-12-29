@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { RouterProvider } from "@tanstack/react-router"
 import { createAgent } from "@ui-sdk/react/agent"
-import { expect, test } from "vitest"
+import { expect, onTestFinished, test } from "vitest"
 import { makeRouter } from "../app"
 import { preferenceKey } from "../i18n"
 
@@ -40,6 +40,58 @@ async function setup(poll: (id: number, job: number) => void) {
 
 const empty = { listening: false, done: false, jsonl: "", levels: [] }
 const [partial, ...ending] = readFileSync("src/test/recognition-v1.jsonl", "utf8").trim().split(/\r?\n/)
+
+function withShortcutFeature() {
+  const meta = document.createElement("meta")
+  meta.name = "speech-push-to-talk"
+  meta.content = "1"
+  document.head.append(meta)
+  onTestFinished(() => meta.remove())
+}
+
+test("global dictation requires explicit opt-in and keeps uncertain output separate until an undoable append", async () => {
+  withShortcutFeature()
+  const { user, draft, actions } = await setup((id, job) => {
+    respond(id, { ...empty, job, done: true, draft: " clean final" })
+  })
+  await user.type(draft, "Manual")
+  await user.click(screen.getByRole("link", { name: "Settings" }))
+  await user.click(await screen.findByRole("radio", { name: "Shift + F7" }))
+  expect(actions).toHaveLength(0)
+  expect((await agent.act({ steps: [{ ref: "Enable global shortcut", action: "press" }] })).ok).toBe(false)
+  expect(actions).toHaveLength(0)
+  await user.click(button("Enable global shortcut"))
+  const saved = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Shortcut draft" })
+  expect(saved.value).toBe(" clean final")
+  expect(button("Enable global shortcut").disabled).toBe(true)
+  expect(actions.filter((a) => a.type === "shortcut")).toEqual([
+    { type: "shortcut", device: null, language: "zh-Hans", key: "F7", terms: { dictionary: "", project: null } },
+  ])
+  await user.click(screen.getByRole("link", { name: "Dictation" }))
+  const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Draft" })
+  expect(editor.value).toBe("Manual")
+  await user.click(button("Append to draft"))
+  expect(editor.value).toBe("Manual clean final")
+  await user.click(button("Undo"))
+  expect(editor.value).toBe("Manual")
+  expect(JSON.stringify(localStorage)).not.toMatch(/F7|clean final/)
+})
+
+test("disarming and pagehide invalidate the armed job and ignore stale output", async () => {
+  withShortcutFeature()
+  let next = { id: 0, job: 0 }
+  const { user, actions } = await setup((id, job) => { next = { id, job } })
+  await user.click(screen.getByRole("link", { name: "Settings" }))
+  await user.click(await screen.findByRole("button", { name: "Enable global shortcut" }))
+  await waitFor(() => expect(next.job).toBeTruthy())
+  await user.click(screen.getByRole("link", { name: "Dictation" }))
+  await user.click(button("Disable shortcut"))
+  expect(actions).toContainEqual({ type: "stop", job: next.job })
+  await act(async () => window.dispatchEvent(new Event("pagehide")))
+  expect(actions).toContainEqual({ type: "cancel", job: next.job })
+  await act(async () => respond(next.id, { ...empty, job: next.job, done: true, draft: "late" }))
+  expect(screen.queryByRole("textbox", { name: "Shortcut draft" })).toBeNull()
+})
 
 test("one explicit capture streams levels, keeps edits on finish and stays controllable across routes", async () => {
   let next = { id: 0, job: 0 }
@@ -100,6 +152,7 @@ test("scoped cleanup requires acceptance and speech reads the chosen draft snaps
   await user.type(draft, "rust")
   await user.click(screen.getByRole("link", { name: "Settings" }))
   await screen.findByRole("textbox", { name: "Dictionary JSON" })
+  expect(screen.queryByRole("button", { name: "Enable global shortcut" })).toBeNull()
   const dictionary = JSON.stringify({ entries: [{ preferred: "Rust", aliases: ["rust"], project: "sdk" }] })
   const result = await agent.act({ steps: [
     { ref: "Dictionary JSON", action: "setValue", args: [dictionary] },
