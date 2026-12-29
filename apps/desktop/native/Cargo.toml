@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "speech-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "speech-desktop"
+path = "src/main.rs"
+required-features = ["shell"]
+
+[features]
+shell = ["dep:nsh-core", "dep:nsh-platform-windows"]
+
+[dependencies]
+speech-runtime = { path = "../../../crates/speech-runtime", features = ["serde"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.150"
+
+[target.'cfg(windows)'.dependencies]
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "152dd3098499afd415371adbff4e603ac2efea47", optional = true }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "152dd3098499afd415371adbff4e603ac2efea47", default-features = false, features = ["webview"], optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
