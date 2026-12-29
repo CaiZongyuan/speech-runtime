@@ -122,6 +122,16 @@ impl Callback {
         }
         let start = Instant::now();
         let frames = self.remaining.min((data.len() / self.channels) as u64);
+        // Check the clock before publishing samples. A worker can consume an
+        // enqueued block concurrently, well before the report is available.
+        let stamp = self.timestamp(start, timestamp.capture, timestamp.callback, frames);
+        if self.clock_broke(stamp) {
+            self.remaining = 0;
+            let _ = self.result.push(Err(AudioError::CaptureDiscontinuity {
+                first_frame: stamp.first_frame,
+            }));
+            return;
+        }
         let input = &data[..frames as usize * self.channels];
         let (pushed, dropped) = queue.push_partial_slice(input);
         if !dropped.is_empty() {
@@ -133,7 +143,7 @@ impl Callback {
             return;
         }
         let queued = (queue.buffer().capacity() - queue.slots()) / self.channels;
-        self.observe(start, timestamp.capture, timestamp.callback, frames, queued);
+        self.record(start, stamp, queued);
         self.remaining -= frames;
         self.stats.audio_frames += frames;
         if self.remaining == 0 {
@@ -297,20 +307,29 @@ impl Callback {
         queued: usize,
     ) {
         let stamp = self.timestamp(start, device, callback, frames);
+        if self.clock_broke(stamp) {
+            self.stats.clock_discontinuities += 1;
+        }
+        self.record(start, stamp, queued);
+    }
+
+    fn clock_broke(&self, stamp: Timestamp) -> bool {
+        if self.stats.callbacks == 0 {
+            return false;
+        }
+        let last = self.stats.last;
+        let expected = last
+            .device_ns
+            .saturating_add(frame_ns(last.frames, self.rate));
+        stamp.device_ns < last.device_ns
+            || stamp.callback_ns < last.callback_ns
+            || stamp.device_ns.abs_diff(expected) > 20_000_000
+    }
+
+    fn record(&mut self, start: Instant, stamp: Timestamp, queued: usize) {
         let stats = &mut self.stats;
-        let last = stats.last;
         if stats.callbacks == 0 {
             stats.first = stamp;
-        } else {
-            let expected = last
-                .device_ns
-                .saturating_add(frame_ns(last.frames, self.rate));
-            if stamp.device_ns < last.device_ns
-                || stamp.callback_ns < last.callback_ns
-                || stamp.device_ns.abs_diff(expected) > 20_000_000
-            {
-                stats.clock_discontinuities += 1;
-            }
         }
         stats.last = stamp;
         stats.callbacks += 1;
@@ -402,10 +421,27 @@ mod tests {
     }
 
     #[test]
-    fn capture_clips_final_block_and_reports_clock_reset() {
+    fn clock_reset_stops_capture_before_any_new_clock_samples_reach_the_worker() {
         let (mut capture, _, mut monitor) = stream_state(2, 16_000, 400, 400);
         let (mut tx, mut rx) = RingBuffer::new(800);
         for ms in [100, 110, 20, 30] {
+            capture.capture(&mut tx, &[ms; 320], input(ms));
+        }
+        assert!(matches!(
+            monitor.poll(),
+            Err(AudioError::CaptureDiscontinuity { first_frame: 320 })
+        ));
+        assert_eq!(rx.slots(), 640);
+        let mut samples = [0; 640];
+        rx.pop_entire_slice(&mut samples).unwrap();
+        assert_eq!(&samples[320..], &[110; 320]);
+    }
+
+    #[test]
+    fn capture_clips_final_block_on_a_continuous_clock() {
+        let (mut capture, _, mut monitor) = stream_state(2, 16_000, 400, 400);
+        let (mut tx, mut rx) = RingBuffer::new(800);
+        for ms in [100, 110, 120, 130] {
             capture.capture(&mut tx, &[ms; 320], input(ms));
         }
         let stats = monitor.wait_for(|m| m.completed).unwrap();
@@ -416,11 +452,11 @@ mod tests {
         assert_eq!(stats.first.callback_ns, 110_000_000);
         assert_eq!(stats.last.first_frame, 320);
         assert_eq!(stats.last.frames, 80);
-        assert_eq!(stats.clock_discontinuities, 1);
-        assert_eq!(stats.drift_ns, -100_000_000);
+        assert_eq!(stats.clock_discontinuities, 0);
+        assert_eq!(stats.drift_ns, 0);
         let mut samples = [0; 800];
         rx.pop_entire_slice(&mut samples).unwrap();
-        assert_eq!(&samples[640..], &[20; 160]);
+        assert_eq!(&samples[640..], &[120; 160]);
     }
 
     #[test]

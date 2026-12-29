@@ -19,6 +19,7 @@ use speech_runtime::{
 use std::{
     sync::{
         Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     },
     task::Poll,
@@ -91,11 +92,15 @@ fn recognize(
     input: Receiver<[f32; 160]>,
     output: SyncSender<AsrEventKind>,
     ready: SyncSender<()>,
+    stop: &AtomicBool,
 ) -> Result<()> {
     let mut session = decoder.open(&decoder.terms.load()?)?;
     ready.send(())?;
     drop(ready);
     for block in input {
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         for event in session.push(&block)? {
             match output.try_send(event.kind) {
                 Ok(()) => (),
@@ -226,11 +231,14 @@ pub fn run(args: Talk) -> Result<()> {
         }
         Ok::<_, String>(())
     });
+    let stop_asr = AtomicBool::new(false);
     let (result, stopped, blocks, recognition, playback) = thread::scope(|scope| {
         let asr_ready = ready.clone();
+        let stopping = &stop_asr;
         let decoder = &args.decoder;
-        let asr = scope
-            .spawn(move || recognize(decoder, input, output, asr_ready).map_err(|e| e.to_string()));
+        let asr = scope.spawn(move || {
+            recognize(decoder, input, output, asr_ready, stopping).map_err(|e| e.to_string())
+        });
         let controller = &control;
         let voice = &args.voice;
         let device = args.output_device.as_deref();
@@ -258,6 +266,7 @@ pub fn run(args: Talk) -> Result<()> {
         } else {
             Err(AudioError::Visitor("live worker failed to start".into()))
         };
+        stop_asr.store(true, Ordering::Release);
         let stopped = control.lock().unwrap().stop();
         let blocks = (capture.reference_blocks, capture.late_reference_blocks);
         drop(capture);

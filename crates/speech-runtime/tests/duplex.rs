@@ -149,3 +149,94 @@ fn interruption_does_not_release_the_engine_or_advance_stale_audio() {
     session.release(next).unwrap();
     assert!(session.is_idle());
 }
+
+#[test]
+fn one_virtual_hour_of_overlap_retires_every_reply() {
+    let mut session = DuplexSession::new(SessionId(9), Thresholds::default(), 2).unwrap();
+    let mut pending = None;
+    let mut responses = 0;
+    let mut interruptions = 0;
+    let mut acknowledgements = 0;
+    for second in 0..3600 {
+        let interrupt = second % 2 == 0;
+        for tick in 0..100 {
+            let at_ms = second * 1000 + tick * 10;
+            let voice = tick < 10 || (30..35).contains(&tick);
+            let evidence = match tick {
+                7 => Evidence::Words,
+                34 if interrupt => Evidence::Words,
+                34 => Evidence::Backchannel,
+                _ => Evidence::None,
+            };
+            let step = session
+                .observe(at_ms, voice, evidence, matches!(tick, 9 | 34))
+                .unwrap();
+            match step.action {
+                Action::Respond { .. } => {
+                    assert!(pending.is_none());
+                    let request = step.request.unwrap();
+                    pending = Some(session.queue_pcm(request, SegmentId(1), 240).unwrap());
+                    responses += 1;
+                }
+                Action::Interrupt => {
+                    let old = pending.take().unwrap();
+                    session.confirm_cutoff(old.request, true).unwrap();
+                    session.release(old.request).unwrap();
+                    assert_eq!(session.report_render(old), Err(SpeechError::Stale));
+                    interruptions += 1;
+                }
+                Action::Backchannel => acknowledgements += 1,
+                _ => (),
+            }
+            if tick == 60 {
+                assert!(!session.paused());
+                let block = pending.take().unwrap();
+                session.report_render(block).unwrap();
+                session.release(block.request).unwrap();
+            }
+        }
+        assert!(session.is_idle());
+    }
+    assert_eq!(
+        (responses, interruptions, acknowledgements),
+        (5400, 1800, 1800)
+    );
+}
+
+#[test]
+fn the_same_endpoint_can_be_retried_when_an_old_cutoff_frees_capacity() {
+    let mut session = DuplexSession::new(SessionId(1), Thresholds::default(), 1).unwrap();
+    let mut pending = Vec::new();
+    for turn in 0..4 {
+        let onset = turn * 170;
+        session.observe(onset, true, Evidence::Words, true).unwrap();
+        for tick in 1..16 {
+            session
+                .observe(onset + tick * 10, false, Evidence::None, false)
+                .unwrap();
+        }
+        let endpoint = onset + 160;
+        if turn == 3 {
+            assert!(matches!(
+                session.observe(endpoint, false, Evidence::None, false),
+                Err(speech_runtime::duplex::DuplexError::Runtime(
+                    SpeechError::Busy
+                ))
+            ));
+            session.confirm_cutoff(pending.remove(0), true).unwrap();
+        }
+        let step = session
+            .observe(endpoint, false, Evidence::None, false)
+            .unwrap();
+        assert!(matches!(step.action, Action::Respond { turn: id, .. } if id.0 == turn + 1));
+        let id = step.request.unwrap();
+        session.queue_pcm(id, SegmentId(1), 240).unwrap();
+        session.cancel_reply();
+        session.release(id).unwrap();
+        pending.push(id);
+    }
+    for id in pending {
+        session.confirm_cutoff(id, true).unwrap();
+    }
+    assert!(session.is_idle());
+}

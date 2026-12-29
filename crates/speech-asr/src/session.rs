@@ -8,6 +8,9 @@ const SAMPLE_NS: u64 = 1_000_000_000 / SAMPLE_RATE as u64;
 const MAX_TRANSCRIPT_BYTES: usize = 1 << 20;
 const MAX_BATCH_BYTES: usize = 16 << 20;
 const MAX_SAMPLES: u64 = 60 * 60 * SAMPLE_RATE as u64;
+// TinyASR retains input since its last freeze, including long spans of silence.
+// Bound the open window to 7.68 MB of f32 samples per session before allocation.
+const OPEN_WINDOW: u64 = 120 * SAMPLE_RATE as u64;
 
 #[derive(PartialEq)]
 enum State {
@@ -25,6 +28,7 @@ pub struct AsrSession {
     state: State,
     stream: Option<HostAudioStream>,
     samples: u64,
+    last_commit: u64,
     now_ns: Box<dyn Fn() -> u64>,
     sequence: u64,
     segment: SegmentId,
@@ -46,6 +50,7 @@ impl AsrSession {
             state: State::Active,
             stream: None,
             samples: 0,
+            last_commit: 0,
             now_ns: Box::new(now_ns),
             sequence: 0,
             segment: SegmentId(1),
@@ -110,6 +115,11 @@ impl AsrSession {
             return Err(AsrError::Invalid(
                 "finish this session before exceeding one hour",
             ));
+        }
+        if self.samples - self.last_commit + u64::from(frame.frame_count()) > OPEN_WINDOW {
+            return Err(AsrError::Model(speech_models::ModelError::Limit(
+                "120 seconds without a commit, finish this session and start another",
+            )));
         }
         if frame.position().discontinuity && self.samples != 0 {
             return Err(AsrError::Invalid(
@@ -238,7 +248,11 @@ impl AsrSession {
         }
         self.sequence += 1;
         let segment_id = self.segment;
-        if matches!(kind, AsrEventKind::Commit { .. }) {
+        if let AsrEventKind::Commit { words } = &kind {
+            if let Some(word) = words.last() {
+                let end = (f64::from(word.end) * f64::from(SAMPLE_RATE)) as u64;
+                self.last_commit = self.last_commit.max(end.min(self.samples));
+            }
             self.segment.0 += 1;
         }
         let stable_text = self.transcript.stable().to_owned();

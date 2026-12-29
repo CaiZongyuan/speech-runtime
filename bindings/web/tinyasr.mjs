@@ -39,13 +39,14 @@ export function applyEvents(host, session, transcript, events) {
 export async function openRecognizer({ language = "zh-Hans", session = 1, maxBytes, wasm } = {}, platform) {
   const file = modelFor(language);
   const load = async name => verify(name, await platform.read(new URL(name, directory)));
-  await load("worker.js");
+  const script = await load("worker.js");
   const [engine, vad, model] = await Promise.all([load("tinyasr.wasm"), load("silero_vad.onnx"), load(file)]);
   const host = await platform.openRuntime({ session, maxBytes, wasm });
   let worker;
   let pending;
   let closed = false;
   let firstFrame = 0n;
+  let lastCommit = 0n;
   let transcript = { revision: 0, stable: "", provisional: "" };
 
   function close(error = new Error("Closed")) {
@@ -78,7 +79,7 @@ export async function openRecognizer({ language = "zh-Hans", session = 1, maxByt
   }
 
   try {
-    worker = platform.startWorker(receive, close);
+    worker = platform.startWorker(script, receive, close);
     await exchange({ type: "init", wasm: engine, vad, threads: 1 }, "ready", [engine, vad]);
     await exchange({ type: "model", file, buf: model }, "loaded", [model]);
     // Empty replay acknowledges session creation before the first push.
@@ -97,6 +98,14 @@ export async function openRecognizer({ language = "zh-Hans", session = 1, maxByt
     try {
       const events = await exchange(message, expected, transfer);
       transcript = applyEvents(host, session, transcript, events);
+      for (const event of events) {
+        if (event.type !== "commit") continue;
+        const end = event.words.at(-1)?.end;
+        if (Number.isFinite(end) && end >= 0) {
+          const frame = BigInt(Math.floor(end * 16000));
+          if (frame > lastCommit) lastCommit = frame > firstFrame ? firstFrame : frame;
+        }
+      }
       return { accepted, events, ...transcript };
     } catch (error) {
       close();
@@ -109,6 +118,10 @@ export async function openRecognizer({ language = "zh-Hans", session = 1, maxByt
       checkReady();
       if (!(samples instanceof Float32Array)) throw new TypeError("Expected mono Float32Array at 16000 Hz");
       if (samples.length > 32768) throw new RangeError("TransferLimit");
+      if (firstFrame + BigInt(samples.length) > 3600n * 16000n ||
+          firstFrame - lastCommit + BigInt(samples.length) > 120n * 16000n) {
+        throw new RangeError("SessionLimit: finish and start a new recognizer");
+      }
       const x = new Float32Array(samples);
       if (!x.every(Number.isFinite)) throw new RangeError("Expected finite samples");
       const accepted = host.accept({

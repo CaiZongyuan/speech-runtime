@@ -1,5 +1,6 @@
 // Explicit integration check. Stage the selected language first (docs/WEB.md).
 import assert from "node:assert/strict";
+import { resolveObjectURL } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { Worker as NodeWorker } from "node:worker_threads";
@@ -33,20 +34,24 @@ test(`Node TinyASR WASM (${language}), one second of silence`, async t => {
 });
 
 test("browser entry with simulated fetch and the actual upstream Worker in Node", async t => {
+  let workerReads = 0;
   globalThis.fetch = async (url, options) => {
     assert.equal(options.mode, "same-origin");
     assert.equal(url.protocol, "file:");
+    if (url.pathname.endsWith("/worker.js")) workerReads++;
     return new Response(await readFile(url));
   };
   globalThis.Worker = class extends NodeWorker {
     constructor(url) {
-      assert.equal(url.href, new URL("./build/tinyasr/worker.js", import.meta.url).href);
-      super(new URL("./tinyasr-node-worker.mjs", import.meta.url));
+      const script = resolveObjectURL(url);
+      assert.ok(script instanceof Blob);
+      super(new URL("./tinyasr-node-worker.mjs", import.meta.url), { workerData: script });
       this.on("message", data => this.onmessage({ data }));
       this.on("error", error => this.onerror(error));
     }
   };
   const asr = await browser({ language, wasm });
+  assert.equal(workerReads, 1);
   t.after(() => asr.close());
   assert.equal((await asr.push(new Float32Array(5120))).revision, 1);
   const outstanding = asr.push(new Float32Array(5120));

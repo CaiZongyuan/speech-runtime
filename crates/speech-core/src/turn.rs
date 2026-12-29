@@ -30,6 +30,8 @@ impl Default for Thresholds {
 pub enum Evidence {
     #[default]
     None,
+    /// A recognizer explicitly retracted its previous hypothesis.
+    Withdrawn,
     Backchannel,
     Words,
 }
@@ -76,7 +78,7 @@ pub enum PolicyError {
     Exhausted,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Utterance {
     voiced_ms: u32,
     silence_ms: u32,
@@ -88,7 +90,7 @@ struct Utterance {
 
 /// The host supplies the clock and the reply state. The policy never reads a
 /// future observation, initiates inference or performs side effects.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct InteractionPolicy {
     thresholds: Thresholds,
     last_ms: Option<u64>,
@@ -142,8 +144,10 @@ impl InteractionPolicy {
         } else {
             return Ok(Action::Wait);
         }
-        if frame.evidence != Evidence::None {
-            current.evidence = frame.evidence;
+        match frame.evidence {
+            Evidence::None => (),
+            Evidence::Withdrawn => current.evidence = Evidence::None,
+            value => current.evidence = value,
         }
         current.eou |= frame.eou;
         if current.overlap {

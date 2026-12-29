@@ -33,11 +33,15 @@ impl HttpResponder {
         {
             return Err(ResponseError::InvalidStream);
         }
-        let agent = ureq::Agent::config_builder()
+        let mut config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
-            .max_redirects(0)
-            .build()
-            .into();
+            .max_redirects(0);
+        if local {
+            // Keep loopback transcripts and bearer credentials on the machine,
+            // even when the host has a process-wide HTTP proxy configured.
+            config = config.proxy(None);
+        }
+        let agent = config.build().into();
         Ok(Self {
             endpoint,
             model: model.to_owned(),
@@ -150,6 +154,23 @@ mod tests {
                 Ok(())
             }),
             Err(ResponseError::Cancelled)
+        );
+    }
+
+    #[test]
+    fn local_endpoints_use_a_direct_connection() {
+        for address in ["127.0.0.1", "localhost", "[::1]"] {
+            let client = HttpResponder::new(
+                &format!("http://{address}:8080/chat"),
+                "test",
+                None,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+            assert!(client.agent.config().proxy().is_none());
+        }
+        assert!(
+            HttpResponder::new("http://example.org", "test", None, Duration::from_secs(2)).is_err()
         );
     }
 }

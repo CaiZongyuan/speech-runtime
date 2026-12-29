@@ -165,6 +165,19 @@ fn loads_a_c_peer_and_obeys_callback_and_release_contracts() {
     // SAFETY: mock_stops is live until peer is dropped.
     assert_eq!(unsafe { stops() }, 3);
 
+    struct PanicOnDrop;
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("panic payload destructor");
+        }
+    }
+    assert_eq!(
+        engine.synthesize(request, &|| false, &mut |_| std::panic::panic_any(
+            PanicOnDrop
+        )),
+        Err(TtsError::CallbackPanicked)
+    );
+
     let mut run =
         |text| engine.synthesize(TtsRequest { text, ..request }, &|| false, &mut |_| Ok(()));
     assert_eq!(run("short"), Err(TtsError::Truncated));

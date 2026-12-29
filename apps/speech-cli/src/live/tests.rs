@@ -291,9 +291,37 @@ fn withdrawn_provisional_text_never_dispatches_a_reply() {
         .unwrap();
     for tick in 1..=65 {
         state
-            .observe(tick * 10, false, Evidence::None, false, "")
+            .observe(tick * 10, false, Evidence::Withdrawn, false, "")
             .unwrap();
     }
     assert!(state.idle());
     assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn withdrawn_words_cannot_confirm_an_interruption() {
+    let (mut state, job, _jobs, _events) = first_reply::<&Sink>();
+    for tick in 17..19 {
+        state
+            .observe(tick * 10, true, Evidence::None, false, "")
+            .unwrap();
+    }
+    assert_eq!(
+        state
+            .observe(190, true, Evidence::Words, false, "draft")
+            .unwrap(),
+        Action::Pause
+    );
+    let mut utterance = Utterance::default();
+    utterance.voice(200, true);
+    utterance.update(AsrEventKind::Partial {
+        open: vec![],
+        tail: vec![],
+    });
+    let (evidence, eou, text) = utterance.observation();
+    assert_eq!(
+        state.observe(200, true, evidence, eou, text).unwrap(),
+        Action::Wait
+    );
+    assert!(!job.ticket.is_cancelled());
 }

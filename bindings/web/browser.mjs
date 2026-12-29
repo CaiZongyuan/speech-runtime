@@ -17,8 +17,14 @@ export async function openRuntime({ wasm = artifact, ...options } = {}) {
 export function openTinyAsr(options) {
   return openRecognizer(options, {
     openRuntime, read,
-    startWorker(receive, fail) {
-      const worker = new Worker(new URL("./build/tinyasr/worker.js", import.meta.url));
+    startWorker(script, receive, fail) {
+      const url = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
+      let worker;
+      try {
+        worker = new Worker(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
       worker.onmessage = ({ data }) => receive(data);
       worker.onerror = event => fail(new Error(event.message));
       worker.onmessageerror = () => fail(new Error("TinyASR message transfer failed"));

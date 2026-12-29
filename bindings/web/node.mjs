@@ -16,8 +16,10 @@ export function openTinyAsr(options) {
       const bytes = await readFile(url);
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     },
-    startWorker(receive, fail) {
-      const worker = new Worker(new URL("./tinyasr-node-worker.mjs", import.meta.url), { execArgv: [] });
+    startWorker(script, receive, fail) {
+      const worker = new Worker(new URL("./tinyasr-node-worker.mjs", import.meta.url), {
+        execArgv: [], workerData: new Blob([script]),
+      });
       worker.on("message", receive);
       worker.on("error", fail);
       worker.on("messageerror", fail);

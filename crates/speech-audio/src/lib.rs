@@ -43,6 +43,8 @@ pub enum AudioError {
         "capture queue overrun, lost {lost_frames} frames starting at device frame {first_frame}"
     )]
     Overrun { first_frame: u64, lost_frames: u64 },
+    #[error("capture clock discontinuity before device frame {first_frame}, reopen the stream")]
+    CaptureDiscontinuity { first_frame: u64 },
     #[error("recording duration must be positive and fit a 16 kHz mono PCM16 RIFF file")]
     InvalidDuration,
     #[error("{0}")]

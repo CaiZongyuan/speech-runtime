@@ -27,6 +27,20 @@ fn session(pushes: Vec<Vec<Event>>, finish: Vec<Event>) -> AsrSession {
     AsrSession::new(SessionId(7), Language::ZhHans, decoder, || 1234)
 }
 
+#[test]
+fn a_long_uncommitted_stream_is_bounded_and_can_still_finish() {
+    let mut stream = session((0..375).map(|_| Vec::new()).collect(), vec![]);
+    for _ in 0..375 {
+        stream.push(&[0.; 5120]).unwrap();
+    }
+    assert!(matches!(
+        stream.push(&[0.]),
+        Err(AsrError::Model(speech_models::ModelError::Limit(_)))
+    ));
+    let final_event = stream.finish().unwrap().pop().unwrap();
+    assert_eq!(final_event.source_time_ns, 120_000_000_000);
+}
+
 fn word(text: &str, join: bool) -> Word {
     Word {
         text: text.into(),

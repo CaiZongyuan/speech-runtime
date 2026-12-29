@@ -69,7 +69,7 @@ impl Utterance {
     pub fn observation(&self) -> (Evidence, bool, &str) {
         let text = self.text.trim();
         if text.is_empty() {
-            return (Evidence::None, false, text);
+            return (Evidence::Withdrawn, false, text);
         }
         let word = text.trim_matches(|c: char| !c.is_alphanumeric());
         let backchannel = self.overlap

@@ -48,7 +48,11 @@ impl<'a> Call<'a> {
         self.stopped = match result {
             Ok(Ok(())) => return 1,
             Ok(Err(error)) => Some(error),
-            Err(_) => Some(TtsError::CallbackPanicked),
+            Err(payload) => {
+                // User panic payloads may panic again on drop across the C ABI.
+                std::mem::forget(payload);
+                Some(TtsError::CallbackPanicked)
+            }
         };
         0
     }

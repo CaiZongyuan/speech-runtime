@@ -71,8 +71,9 @@ impl DuplexSession {
         evidence: Evidence,
         eou: bool,
     ) -> Result<Step, DuplexError> {
-        let action = self
-            .policy
+        // A Busy admission must leave the observation and its turn ID retryable.
+        let mut next_policy = self.policy.clone();
+        let action = next_policy
             .observe(Observation {
                 at_ms,
                 voiced,
@@ -99,6 +100,7 @@ impl DuplexSession {
                 self.paused = false;
             }
         }
+        self.policy = next_policy;
         Ok(Step {
             action,
             request,
