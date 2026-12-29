@@ -1,6 +1,8 @@
 use super::{Result, Terms, print_json};
 use clap::Args;
-use speech_runtime::asr::{AsrEngine, AsrEvent, AsrSession, Language, SessionConfig, TinyAsr};
+use speech_runtime::asr::{
+    AsrEngine, AsrEvent, AsrSession, ContextSelection, Language, SessionConfig, TinyAsr,
+};
 use speech_runtime::audio::{self, AudioError};
 use speech_runtime::dictation::Dictionary;
 use std::{path::PathBuf, time::Duration};
@@ -45,25 +47,44 @@ pub struct Decoder {
     threads: u32,
     #[arg(long, default_value_t = 4)]
     beam: u32,
+    /// Session hotword. Repeat in priority order, ahead of dictionary hints.
     #[arg(long)]
     hotword: Vec<String>,
+    /// Approved text for this session. Repeat in priority order after hotwords.
     #[arg(long)]
     context: Vec<String>,
+    /// Shared graph score for hotwords and approved text, greater than 0 and at most 8.
+    #[arg(long, default_value_t = SessionConfig::default().context_score)]
+    context_score: f32,
+    /// Expire approved text at this exclusive 16 kHz session frame (0 expires immediately).
+    #[arg(long)]
+    context_until_frame: Option<u64>,
+    /// Print selected sources, indexes and omission counts to stderr, excluding text.
+    #[arg(long)]
+    context_report: bool,
     #[command(flatten)]
     pub terms: Terms,
 }
 
 impl Decoder {
-    pub fn open(&self, dict: &Dictionary) -> Result<AsrSession> {
-        let mut hotwords = self.hotword.clone();
-        hotwords.extend(dict.asr_hints(self.terms.project.as_deref()));
-        let model = TinyAsr::load(&self.models, self.language, self.threads)?;
-        Ok(model.create_session(SessionConfig {
+    fn selection(&self, dict: &Dictionary) -> Result<ContextSelection> {
+        let config = SessionConfig {
             beam: self.beam,
-            hotwords,
+            hotwords: self.hotword.clone(),
             context: self.context.clone(),
-            ..Default::default()
-        })?)
+            context_score: self.context_score,
+            context_until_frame: self.context_until_frame,
+        };
+        Ok(config.select_context(&dict.asr_hints(self.terms.project.as_deref()))?)
+    }
+
+    pub fn open(&self, dict: &Dictionary) -> Result<AsrSession> {
+        let selection = self.selection(dict)?;
+        if self.context_report {
+            eprintln!("{}", serde_json::to_string(&selection)?);
+        }
+        let model = TinyAsr::load(&self.models, self.language, self.threads)?;
+        Ok(model.create_session(selection.session_config())?)
     }
 }
 
@@ -106,4 +127,82 @@ pub fn run(args: Recognize) -> Result<()> {
         emit(event)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cli, Command, desktop::DeviceCommand};
+    use clap::Parser;
+
+    fn decode(flags: &[&str]) -> Result<Decoder> {
+        let args = ["speech", "asr", "--file", "fixture.wav"]
+            .into_iter()
+            .chain(flags.iter().copied());
+        let Command::Desktop(DeviceCommand::Asr(args)) = Cli::try_parse_from(args)?.command else {
+            panic!("expected the ASR command");
+        };
+        Ok(args.decoder)
+    }
+
+    #[test]
+    fn context_flags_use_the_scoped_dictionary_and_one_session_config() -> Result<()> {
+        let decoder = decode(&[
+            "--hotword",
+            "Zipformer",
+            "--hotword",
+            "PyTorch",
+            "--context",
+            "local runtime",
+            "--context-score",
+            "2.5",
+            "--context-until-frame",
+            "700",
+            "--beam",
+            "1",
+            "--project",
+            "speech",
+            "--context-report",
+        ])?;
+        let dict = Dictionary::from_json(
+            r#"{
+            "entries": [
+                {"preferred":"Global", "asr_hints":["PyTorch", "Rust"]},
+                {"preferred":"Local", "asr_hints":["TinyASR"], "project":"speech"},
+                {"preferred":"Other", "asr_hints":["Private"], "project":"other"}
+            ]
+        }"#,
+        )?;
+        let selection = decoder.selection(&dict)?;
+        let config = selection.session_config();
+        assert!(decoder.context_report);
+        assert_eq!(config.beam, 1);
+        assert_eq!(config.hotwords, ["Zipformer", "PyTorch", "Rust", "TinyASR"]);
+        assert_eq!(config.context, ["local runtime"]);
+        assert_eq!(config.context_score, 2.5);
+        assert_eq!(config.context_until_frame, Some(700));
+        assert_eq!(selection.duplicates, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn context_flags_default_and_reject_invalid_values_before_loading_a_model() -> Result<()> {
+        let dict = Dictionary::default();
+        let decoder = decode(&[])?;
+        assert!(!decoder.context_report);
+        let config = decoder.selection(&dict)?.session_config();
+        assert_eq!(config.context_score, 1.3);
+        assert_eq!(config.context_until_frame, None);
+        assert!(decode(&["--context-until-frame=-1"]).is_err());
+        for flag in [
+            "--context-score=NaN",
+            "--context-score=0",
+            "--context-score=8.1",
+            "--context-until-frame=57600001",
+        ] {
+            let error = decode(&[flag])?.open(&dict).err().expect("invalid context");
+            assert!(error.to_string().contains("invalid ASR input"));
+        }
+        Ok(())
+    }
 }

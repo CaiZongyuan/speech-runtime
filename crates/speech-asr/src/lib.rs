@@ -6,6 +6,9 @@ use speech_core::{FrameError, RevisionError, SegmentId, SessionId, StreamError};
 use speech_models::{ModelCapabilities, ModelError};
 use std::str::FromStr;
 
+mod context;
+pub use context::{ContextEntry, ContextSelection, ContextSource};
+
 mod session;
 pub use session::AsrSession;
 
