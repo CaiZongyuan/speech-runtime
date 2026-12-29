@@ -1,0 +1,19 @@
+schema_version = 1
+
+# Synthetic lock for exercising local verification. The file contains ASCII text.
+[[models]]
+id = "synthetic-m0"
+synthetic = true
+engine_revision = "fixture-v1"
+languages = ["und"]
+sample_rate_hz = 24000
+quantization = "none"
+
+[[models.assets]]
+role = "fixture"
+path = "synthetic-m0.fixture"
+source_uri = "urn:speech-runtime:synthetic-m0"
+source_revision = "1"
+license = "MIT"
+size_bytes = 44
+sha256 = "f2c1e98c9855342645eaedad5cedaa2f52f97b0726952fe826a2275154ddf7e7"
