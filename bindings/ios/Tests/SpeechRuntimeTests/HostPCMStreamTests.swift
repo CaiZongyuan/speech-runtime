@@ -2,6 +2,18 @@ import SpeechRuntime
 import XCTest
 
 final class HostPCMStreamTests: XCTestCase {
+    private func expectError(_ expected: PCMError, file: StaticString = #filePath, line: UInt = #line,
+                             _ operation: () throws -> Void) {
+        do {
+            try operation()
+            XCTFail("Expected \(expected)", file: file, line: line)
+        } catch let error as PCMError {
+            XCTAssertEqual(error, expected, file: file, line: line)
+        } catch {
+            XCTFail("Unexpected error: \(error)", file: file, line: line)
+        }
+    }
+
     func testRouteChangeAndFault() throws {
         let stream = try HostPCMStream(clock: 1)
         var mono = [Int16](repeating: 0, count: 160)
@@ -9,36 +21,26 @@ final class HostPCMStreamTests: XCTestCase {
         try mono.withUnsafeBufferPointer { try stream.accept($0, frame: initial) }
         mono[0] = 7
         try stream.suspend(.routeChanged)
-        XCTAssertThrowsError(try stream.resume(clock: 1)) {
-            XCTAssertEqual($0 as? PCMError, .status(8))
-        }
+        expectError(.status(8)) { try stream.resume(clock: 1) }
         try stream.resume(clock: 2)
-        mono.withUnsafeBufferPointer { samples in
-            XCTAssertThrowsError(try stream.accept(samples, frame: initial)) {
-                XCTAssertEqual($0 as? PCMError, .status(8))
-            }
+        expectError(.status(8)) {
+            try mono.withUnsafeBufferPointer { try stream.accept($0, frame: initial) }
         }
         let stereo = [Float](repeating: 0, count: 480)
         try stereo.withUnsafeBufferPointer { samples in
             let gap = PCMFrame(clock: 2, firstFrame: 0, timestampNs: 10_000_000,
                                sampleRate: 24000, channels: 2)
-            XCTAssertThrowsError(try stream.accept(samples, frame: gap)) {
-                XCTAssertEqual($0 as? PCMError, .status(9))
-            }
+            expectError(.status(9)) { try stream.accept(samples, frame: gap) }
             let resumed = PCMFrame(clock: 2, firstFrame: 0, timestampNs: 10_000_000,
                                    sampleRate: 24000, channels: 2, discontinuity: true)
             try stream.accept(samples, frame: resumed)
         }
         try stream.fault(.permissionDenied)
-        XCTAssertThrowsError(try stream.resume(clock: 3)) {
-            XCTAssertEqual($0 as? PCMError, .status(6))
-        }
+        expectError(.status(6)) { try stream.resume(clock: 3) }
         try stream.reset()
         try stream.resume(clock: 3)
         try stream.close()
         try stream.close()
-        XCTAssertThrowsError(try stream.reset()) {
-            XCTAssertEqual($0 as? PCMError, .closed)
-        }
+        expectError(.closed) { try stream.reset() }
     }
 }

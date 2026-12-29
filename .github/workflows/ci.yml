@@ -126,4 +126,4 @@ jobs:
             -output "$PWD/bindings/ios/build/CSpeechRuntime.xcframework"
           cd bindings/ios
           xcodebuild -list
-          xcodebuild -scheme SpeechRuntime -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build-for-testing
+          xcodebuild -quiet -scheme SpeechRuntime -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build-for-testing
