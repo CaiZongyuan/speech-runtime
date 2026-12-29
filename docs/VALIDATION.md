@@ -1,4 +1,4 @@
-# Verification record · 2026-12-29
+# Verification record · 2026-12-30
 
 [Engineering plan](PLAN.md) · [中文计划](PLAN.zh-CN.md) · [Core SDK](CORE.md)
 
@@ -19,6 +19,8 @@ cargo run --locked -p speech-cli -- replay --trace target/turns.jsonl --policy f
 
 Use a fresh path for the trace. The deterministic duplex scenario contains 121 observations at 10 ms intervals. Its six decisions are reply, pause, backchannel, pause, interrupt and reply. The longer virtual-clock test covers 360,000 ticks and checks that every cycle retires its work. A real-time 60-minute microphone and speaker run is still required. [Duplex tests](../crates/speech-runtime/tests/duplex.rs) · [Live host](LIVE.md)
 
+At `fefe73f` Windows passed 94 default workspace tests and 146 with all features and opt-in local engines (`cargo test --locked --workspace --all-features -- --include-ignored`). The [ASR](ASR.md) and [TTS](TTS.md) guides describe the required local inputs. Additional checks passed for 16 Python host tests, eight ASR producer tests, four TTS timing tests and nine Node tests. The SDK with `async-events,tinyasr` passed checks for wasm32 and all three ARM64 mobile targets.
+
 ## Recognition and synthesis
 
 Windows 11 x64, Intel Core i7-12700H, 32 GiB RAM. The native TinyASR library was built from revision `8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0` with ABI 10. The installed Mini 1 DLL reported version 2.0.1, SHA-256 `33a324e76351ba5c9cb02845c2e643258ffbb0b50cb2caed4291dc997ed0d7bd`. Its precise source commit is unverified. Mini 1 used the [Q8 stock profile](../models/neutts-mini-1.toml) with four CPU threads and seed 42. The following are local integration checks with synthetic inputs.
@@ -27,7 +29,8 @@ Windows 11 x64, Intel Core i7-12700H, 32 GiB RAM. The native TinyASR library was
 - A loopback HTTP server streamed scripted SSE deltas to `cascade` with the process proxy set to an unreachable address. Local recognition and synthesis completed with 32,640 generated frames. This covers the streaming transport with a scripted responder. [Responder options](LIVE.md#opt-in-to-a-hardware-run)
 - The English round trip with the same Mandarin reference voice lost words. The prompt “This is a test of the local speech runtime.” yielded “This is a test of the list...”. This test alone cannot isolate recognition from synthesis errors.
 - An independent evaluator scored a release CLI on 40 LibriSpeech dev-clean clips. CER was 7.34%, WER 19.94%, and session RTF 0.4133 against a 0.2 target. All five re-scored artifacts matched byte for byte. Dataset overlap with training is unknown. [Procedure, pins and definitions](ASR-BENCH.md)
-- The NeuTTS callback cancellation test restarted synthesis on the same model and processed all 14 bilingual prompts. Human pronunciation, prosody and voice-continuity ratings are pending. [Listening procedure](TTS.md)
+- Four development runs used the same 14 synthetic technical clips and fixed labels. With beam 4 and hints, the recognizer recovered 10 of 11 target terms with zero insertions in 129 absent-term opportunities. All four runs reproduced their reports on re-score. [Technical sample](ASR-BENCH.md#technical-sample-results-2026-12-29)
+- The NeuTTS callback cancellation test restarted synthesis on the same model and processed all 14 bilingual prompts. Warm first PCM took 25.38 ms at p50 and 30.40 ms at p95. Human pronunciation, prosody and voice-continuity ratings are pending. [Timing and listening procedure](TTS.md#local-cpu-timing-2026-12-29)
 
 After configuring the trusted [ASR library and assets](ASR.md) and [NeuTTS environment variables](TTS.md), use a fresh output file for each run.
 

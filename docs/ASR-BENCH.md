@@ -66,6 +66,19 @@ foreach ($beam in 1,4) {
 
 Each configuration has a distinct `config.json` digest. Report the individual summaries side by side. `speech compare` requires identical conditions. These synthetic cases measure the combined effects of desktop pronunciation, script, segmentation and recognition. They provide a development check for absent terms, spelling and punctuation.
 
+#### Technical sample results, 2026-12-29
+
+Windows 11 x64 build 26300, Core i7-12700H, official Rust/Cargo 1.98.0, release CLI at `fefe73f3bc81211fbdf617f159ec7b6f21d5ab4a`, one TinyASR thread and AVX2 cap. The 14 clips totaled 42.735 s. The corpus SHA-256 was `6b12401d04e9754986bae463307a2437b7dc1cfb20ad7a4afd7cc9743b104ddf`. Each run used dataset SHA-256 `c3e6e85160916fc1b9eaad61cdbfe18f2f009aab93963dd23ca7665b274059fa`. Re-scoring all four observation files reproduced all 20 report artifacts byte for byte.
+
+| Beam | Hints | CER | WER | Term recall | False insertions | Session RTF | First partial p50 / p95 / p99 (ms of input) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Off | 22/240 | 18/105 | 7/11 | 0/129 | 0.1570 | 320 / 360 / 360 |
+| 1 | On | 22/240 | 18/105 | 7/11 | 0/129 | 0.1581 | 320 / 360 / 360 |
+| 4 | Off | 25/240 | 19/105 | 7/11 | 0/129 | 0.2293 | 320 / 640 / 640 |
+| 4 | On | 14/240 | 13/105 | 10/11 | 0/129 | 0.2358 | 320 / 640 / 640 |
+
+All four runs recovered 3/3 scored terms across the four English prompts. On the ten Mandarin prompts, beam 4 with hints recovered 7/8, including `PyTorch`, `getUserID` and `Ada Lovelace`. It missed `hello`. Each other run recovered 4/8. Both beam 4 runs exceeded the 0.2 RTF target. This is a single measurement per condition with two synthetic voices. Keep the licensed English read-speech result and future held-out measurements separate.
+
 ## Index another authorized local corpus
 
 Have the dataset owner pin the exact bytes of a UTF-8 `corpus.json` with SHA-256 before inference and supply the reviewed lowercase digest with `--sha256`. Use consistent opaque IDs across releases. The runner sorts by ID and rejects duplicates and cross-split reuse of any speaker, session, original recording source or PCM hash before inference. Split assignments belong to the corpus owner. Include all known memberships within the indexed corpus.

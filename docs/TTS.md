@@ -94,7 +94,17 @@ The saved files use a local timing schema for development. [Independent evaluati
 - `metrics.json` records the ABI version and source pin, run settings, initialization and summaries overall, by language and by category. It reports successful and failed counts. G2P, render and audible timing, hardware cutoff, underruns, concurrent ASR effects and perceptual quality remain unmeasured.
 - `run.json` is written last. Check `success` and the report hashes. It records the checkout revision, test and runner hashes, toolchain, hardware and lockfile hashes. The dirty flag covers Cargo inputs, crates, the TTS benchmark and model manifest. The runner checks the SHA-256 of the UTF-8 corpus with LF line endings and hashes available local assets by role after synthesis. `stock_file_hashes_match` compares the [stock profile](../models/neutts-mini-1.toml) file hashes only. The installed library's source revision remains unknown. Keep the checkout and assets fixed for the run.
 
-**Transport check, 2026-12-29.** On Windows 11 x64, the [synthetic ABI peer](../crates/speech-tts/tests/mock.c) built with `/DNDEBUG` to bypass its fixture-specific argument assertions exercised both output modes. The runner counted 42 frames, 28 chunks and 14 word callbacks across the 14 cases. Real-engine timing requires the authorized installation above.
+### Local CPU timing, 2026-12-29
+
+Windows 11 x64 build 26300, Core i7-12700H, official Rust/Cargo 1.98.0, release build at `fefe73f3bc81211fbdf617f159ec7b6f21d5ab4a`. All 12 locked stock file hashes matched. The local DLL reported 2.0.1. The initial open took 138.462 ms. After the cancellation warmup, all 14 requests succeeded on the same engine. The 727,680 frames represented 30.320 s of generated audio in 1.415 s of synthesis work, duration-weighted RTF 0.0467.
+
+| Warm sample | Count | First PCM p50 / p95 / p99 (ms) | Synthesis p50 / p95 / p99 (ms) |
+| --- | ---: | ---: | ---: |
+| Mandarin with technical terms | 10 | 25.38 / 30.00 / 30.00 | 103.32 / 132.71 / 132.71 |
+| English | 4 | 24.77 / 30.40 / 30.40 | 78.64 / 118.37 / 118.37 |
+| All | 14 | 25.38 / 30.40 / 30.40 | 100.54 / 132.71 / 132.71 |
+
+The cases SHA-256 was `6f60e27b6045d835e4f0f239df1940639d83bb880da8ea25c507cecfcd38164c`. The metrics SHA-256 was `8c9a1a010de2b35ff20bd51d83cd243376ad85b93dcda732c3af3a7e7d773666`. The timing test drops PCM after delivery to the Rust callback. First audible sound and pronunciation quality require playback and human assessment.
 
 ## Listening and timing report
 
