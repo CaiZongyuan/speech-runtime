@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { openRuntime } from "./node.mjs";
+import { openRuntime, openTinyAsr } from "./node.mjs";
+import { applyEvents } from "./tinyasr.mjs";
+import { verify } from "./tinyasr-assets.mjs";
 
 test("borrowed interleaved PCM, clock barriers and whole-block retries", async () => {
   const host = await openRuntime();
@@ -100,4 +102,28 @@ test("bounded scheduler, independent release and failed output confirmation", as
   const ack = host.schedule({ op: "cutoff", request, success: false });
   assert.equal(ack.result.Ok[0].kind, "output_fault");
   assert.equal(ack.idle, true);
+});
+
+test("TinyASR rejects unsupported languages and invalid assets before starting a Worker", async () => {
+  await assert.rejects(openTinyAsr({ language: "auto" }), RangeError);
+  await assert.rejects(verify("tinyasr.wasm", new Uint8Array(0)), /size/);
+  await assert.rejects(verify("worker.js", new Uint8Array(7396)), /SHA-256/);
+});
+
+test("scripted TinyASR events keep word joins, provisional suffixes and explicit replacements", async () => {
+  const host = await openRuntime();
+  const initial = { revision: 0, stable: "", provisional: "" };
+  const partial = applyEvents(host, 1, initial, [
+    { type: "commit", words: [{ text: "语" }, { text: "音", join: true }] },
+    { type: "partial", open: [{ text: "Rust" }], tail: [{ text: "SDK" }] },
+    { type: "eou", at: 1, p: 0.9 },
+  ]);
+  assert.deepEqual(partial, { revision: 2, stable: "语音", provisional: " Rust SDK" });
+  const committed = applyEvents(host, 1, partial, [{ type: "commit", words: [{ text: "SDK" }] }]);
+  assert.deepEqual(committed, { revision: 3, stable: "语音 SDK", provisional: "" });
+  const snapshot = host.submitTranscript();
+  const replaced = applyEvents(host, 1, committed, [{ type: "replace", words: [{ text: "Speech" }] }]);
+  assert.equal(replaced.stable, "Speech");
+  assert.equal(snapshot.text, "语音 SDK");
+  host.close();
 });
