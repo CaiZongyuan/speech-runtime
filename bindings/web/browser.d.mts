@@ -1,7 +1,8 @@
-import type { Runtime, RuntimeOptions, SuspendReason } from "./runtime.mjs";
+import type { Runtime, RuntimeOptions, SuspendReason, TinyAsrOptions, TinyAsrSession } from "./runtime.mjs";
 export type * from "./runtime.mjs";
 
 export function openRuntime(options?: RuntimeOptions & { wasm?: string | URL }): Promise<Runtime>;
+export function openTinyAsr(options?: TinyAsrOptions): Promise<TinyAsrSession>;
 
 export interface CaptureInfo {
   clock: bigint;

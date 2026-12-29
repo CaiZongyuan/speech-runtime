@@ -80,3 +80,37 @@ export interface Runtime {
 }
 
 export function instantiate(bytes: ArrayBuffer | Uint8Array, options?: RuntimeOptions): Promise<Runtime>;
+
+export interface TinyAsrOptions {
+  language?: "zh-Hans" | "zh-Hant" | "en";
+  session?: number;
+  maxBytes?: number;
+  wasm?: string | URL;
+}
+
+export interface TinyAsrWord {
+  text: string;
+  start: number;
+  end: number;
+  join?: boolean;
+}
+
+export type TinyAsrEvent =
+  | { type: "partial"; open: TinyAsrWord[]; tail: TinyAsrWord[] }
+  | { type: "commit" | "replace"; words: TinyAsrWord[] }
+  | { type: "eou"; at: number; p: number };
+
+export interface TinyAsrBatch {
+  accepted: number;
+  events: TinyAsrEvent[];
+  revision: number;
+  stable: string;
+  provisional: string;
+}
+
+export interface TinyAsrSession {
+  /** Await each contiguous mono 16 kHz block before sending the next. */
+  push(samples: Float32Array): Promise<TinyAsrBatch>;
+  finish(): Promise<TinyAsrBatch>;
+  close(): void;
+}
