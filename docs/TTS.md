@@ -68,6 +68,34 @@ The smoke test cancels at the first PCM callback, restarts on the same model and
 
 **Local evidence, 2026-12-29.** On Windows 11 x64, Core i7-12700H, Rust 1.98.0, the installed 2.0.1 library and an authorized stock voice passed the cancellation and restart smoke check. The 14 cases produced 727,680 frames in 85 chunks and 110 generated word timings. The installed binary reported the expected ABI version. Its exact source revision remains unverified. Device playback, hardware stop latency, perceptual quality and repeatable performance measurements remain open. Mobile and WASM builds are compilation evidence only.
 
+## Measure one local development run
+
+The [timing runner](../benchmarks/tts/run.py) drives the ignored Rust test above in one locked, offline release build. Use Python 3.11+ with the standard library, Git and the [local Rust setup](PLAN.md#local-development) at the repository root. The first command checks the calculations and privacy rules with synthetic inputs. The next two commands each run one pass using the private environment variables above. The runner disables telemetry for the child process.
+
+```powershell
+python3.13 -m unittest discover -s benchmarks/tts -v
+python3.13 benchmarks/tts/run.py
+python3.13 benchmarks/tts/run.py --out runs/tts-01 --cpu (Get-CimInstance Win32_Processor).Name.Trim() --backend CPU
+```
+
+By default the runner prints the initialization time and aggregate numbers only. `--out` opts into keeping text and measurements in a fresh directory under this checkout's ignored `runs/`. Use the actual CPU and backend on your machine. Omit `--backend` when unknown. The runner drops all PCM and keeps the reference transcript and asset paths out of the report.
+
+| Measurement | Boundary |
+| --- | --- |
+| `init_ms` | One initial `NeuTts::open` in a fresh test process, including library, model and voice. The OS file cache may already be warm. |
+| Warm cases | Cancel the first request on its first PCM callback. Exclude that request. Reuse the same engine with four threads and seed 42 for the 14 unchanged prompts in file order, one segment each. |
+| `first_pcm_ms` and `synthesis_ms` | Start the monotonic timer just before `synthesize`, after the separate `normalise` inspection. Observe first PCM at the first Rust PCM callback and total time at return, including callback work. |
+| `generated_ms` and `rtf` | Divide mono frames by 24,000 Hz and convert to milliseconds. Divide synthesis time by generated duration per case. Overall RTF divides the sums over completed cases. |
+| p50 / p95 / p99 | Nearest rank `ceil(n × p / 100)` over completed warm cases for first PCM, synthesis time and per-case RTF. With 14 cases both upper percentiles select the maximum. Empty groups have null percentiles. |
+
+The saved files use a local timing schema for development. [Independent evaluation](EVALUATION.md) and blinded listening require separate evidence.
+
+- `cases.jsonl` pairs the original corpus fields and normalized input with generation and segment IDs, stream counts, timings and status. Failed or truncated cases retain observed prefixes and have null RTF. A failed case makes the command exit nonzero.
+- `metrics.json` records the ABI version and source pin, run settings, initialization and summaries overall, by language and by category. It reports successful and failed counts. G2P, render and audible timing, hardware cutoff, underruns, concurrent ASR effects and perceptual quality remain unmeasured.
+- `run.json` is written last. Check `success` and the report hashes. It records the checkout revision and dirty flag, test and runner hashes, toolchain, hardware and lockfile hashes. The runner checks the SHA-256 of the UTF-8 corpus with LF line endings and hashes available local assets by role after synthesis. `stock_file_hashes_match` compares the [stock profile](../models/neutts-mini-1.toml) file hashes only. The installed library's source revision remains unknown. Keep the checkout and assets fixed for the run.
+
+**Transport check, 2026-12-29.** On Windows 11 x64, the [synthetic ABI peer](../crates/speech-tts/tests/mock.c) built with `/DNDEBUG` to bypass its fixture-specific argument assertions exercised both output modes. The runner counted 42 frames, 28 chunks and 14 word callbacks across the 14 cases. Real-engine timing requires the authorized installation above.
+
 ## Listening and timing report
 
 Use [listening-v1.tsv](../benchmarks/tts/listening-v1.tsv) as a development set of original prompts. The target column identifies the span to judge. `spell` requests separate letter names. `word` requests a lexical pronunciation. The remaining rows give an explicit intended reading for each technical term, name, unit or version. Keep the source text unchanged for T0.
@@ -75,4 +103,4 @@ Use [listening-v1.tsv](../benchmarks/tts/listening-v1.tsv) as a development set 
 1. Record the corpus SHA-256, runtime and engine commits, binary, weights, frontend and voice identifiers and hashes, voice metadata revision, OS, CPU, compute backend, thread count, seed, build flags and toolchain. Store permitted artifacts under an ignored run directory. Keep the same voice, seed and segmentation across comparable runs.
 2. For each case record the case ID, condition, raw prompt, intended reading, language, segment IDs, `normalise` result and generated timings. Capture G2P separately if instrumented, otherwise mark it unavailable. Retain an authorized local audio reference and checksum only when permitted. Include failed and truncated cases.
 3. For each blinded, randomized listening trial record the reviewer ID, case, target correctness, observed reading, prosody and voice continuity. Use 1–5 scales for prosody and continuity, from clearly disruptive to natural. Report counts and disagreement by language and category. Independent ASR may supplement listener judgments. Record negative results and retain T0. Grouping, lexicon, mixed G2P and language-span candidates require separate evidence.
-4. For timing runs separate cold load, segmentation wait, request to first PCM, synthesis wall time divided by generated duration, and request to audible sound. Log cancellation request, cutoff acknowledgement, engine return, last actual render, hardware buffering uncertainty, underruns and queue peak. Report p50/p95/p99 and sample counts with and without concurrent ASR. Leave unobserved fields unknown. The private smoke test measures only the synthesis call and first PCM after frontend inspection.
+4. For timing runs separate cold load, segmentation wait, request to first PCM, synthesis wall time divided by generated duration, and request to audible sound. Log cancellation request, cutoff acknowledgement, engine return, last actual render, hardware buffering uncertainty, underruns and queue peak. Report p50/p95/p99 and sample counts with and without concurrent ASR. Leave unobserved fields unknown.
