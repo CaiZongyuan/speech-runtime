@@ -6,7 +6,7 @@ use serde_json::Value;
 use speech_runtime::{
     SegmentId, SpeechError,
     asr::Word,
-    tts::{PcmChunk, TtsEngine, TtsError, TtsEvent, TtsRequest},
+    tts::{GeneratedWord, PcmChunk, TtsEngine, TtsError, TtsEvent, TtsRequest},
     turn::{Action, Evidence},
 };
 use std::cell::Cell;
@@ -60,6 +60,18 @@ fn live_backchannel_and_barge_in_with_delayed_engine_release() {
     let (mut state, first, jobs, events) = first_reply();
     let id = first.ticket.id();
     state.attach(&first.ticket, &sink);
+    for (part, index, end_s) in [(1, 0, 0.003), (2, 0, 0.0025), (2, 1, 0.010)] {
+        state
+            .generated(&GeneratedWord {
+                request: id,
+                segment: SegmentId(part),
+                index,
+                text: "private".into(),
+                start_s: 0.0,
+                end_s,
+            })
+            .unwrap();
+    }
     state.reserve(id, SegmentId(1), 240).unwrap();
     state.reserve(id, SegmentId(2), 240).unwrap();
     sink.cursor.set(72);
@@ -112,6 +124,24 @@ fn live_backchannel_and_barge_in_with_delayed_engine_release() {
     assert!(!first.ticket.is_released());
     assert!(jobs.try_recv().is_err());
     let trace: Vec<_> = events.try_iter().collect();
+    assert!(
+        trace
+            .iter()
+            .all(|event| !event.to_string().contains("private"))
+    );
+    let words: Vec<_> = trace
+        .iter()
+        .filter(|event| event["type"] == "rendered_word")
+        .map(|event| event["estimated_end_frame_24k"].as_u64().unwrap())
+        .collect();
+    assert_eq!(words, [72, 300]);
+    let unconfirmed: Vec<_> = trace
+        .iter()
+        .filter(|event| event["type"] == "unconfirmed_word")
+        .collect();
+    assert_eq!(unconfirmed.len(), 1);
+    assert_eq!(unconfirmed[0]["segment"], 2);
+    assert_eq!(unconfirmed[0]["index"], 1);
     assert_eq!(
         trace
             .iter()
@@ -199,6 +229,14 @@ impl TtsEngine for FakeVoice {
         _: &dyn Fn() -> bool,
         emit: &mut dyn FnMut(TtsEvent) -> std::result::Result<(), TtsError>,
     ) -> std::result::Result<(), TtsError> {
+        emit(TtsEvent::Word(GeneratedWord {
+            request: request.request,
+            segment: request.segment,
+            index: 0,
+            text: request.text.to_owned(),
+            start_s: 0.,
+            end_s: 0.01,
+        }))?;
         emit(TtsEvent::Pcm(PcmChunk {
             request: request.request,
             segment: request.segment,
@@ -211,21 +249,35 @@ impl TtsEngine for FakeVoice {
 #[test]
 fn cli_requires_mic_and_streams_a_segmented_mock_without_devices() {
     assert!(Cli::try_parse_from(["speech", "talk", "--seconds", "1"]).is_err());
-    let cli = Cli::try_parse_from(["speech", "talk", "--mic", "--reply", "好。继续"]).unwrap();
+    let cli = Cli::try_parse_from([
+        "speech",
+        "talk",
+        "--mic",
+        "--show-text",
+        "--reply",
+        "好。继续",
+    ])
+    .unwrap();
     let Command::Talk(args) = cli.command else {
         panic!()
     };
     let (state, job, _jobs, _events) = first_reply();
     let control = Mutex::new(state);
     let mut segments = Vec::new();
+    let mut words = Vec::new();
     reply::stream(&job, &mut *args.responder().unwrap(), &control, |deltas| {
-        reply::synthesize(&args.voice, &mut FakeVoice, &job.ticket, deltas, |chunk| {
-            segments.push(chunk.segment);
+        reply::synthesize(&args.voice, &mut FakeVoice, &job.ticket, deltas, |event| {
+            match event {
+                TtsEvent::Word(word) => words.push(word.text),
+                TtsEvent::Pcm(chunk) => segments.push(chunk.segment),
+            }
             Ok(())
         })
     })
     .unwrap();
     assert_eq!(segments, [SegmentId(1), SegmentId(2)]);
+    assert_eq!(words, ["好。", "继续"]);
+    assert!(args.show_text);
     control.lock().unwrap().release(job.ticket.id()).unwrap();
     assert!(control.lock().unwrap().idle());
 }
@@ -254,14 +306,14 @@ fn synthesis_failure_stops_and_joins_a_backpressured_reader() {
 #[test]
 fn ten_ms_post_echo_input_reports_the_first_unaccepted_asr_frame() {
     let cli = Cli::try_parse_from(["speech", "talk", "--mic"]).unwrap();
-    let Command::Talk(args) = cli.command else {
+    let Command::Talk(mut args) = cli.command else {
         panic!()
     };
     let (audio, input) = sync_channel(1);
     let (_reference, references) = sync_channel(1);
-    let (_asr, recognition) = sync_channel(1);
+    let (asr, recognition) = sync_channel(1);
     let (jobs, _requests) = sync_channel(1);
-    let (trace, _events) = sync_channel(8);
+    let (trace, events) = sync_channel(8);
     let control = Mutex::new(Control::new(jobs, trace).unwrap());
     let mut capture = Capture {
         echo: EchoCanceller::new().unwrap(),
@@ -274,13 +326,29 @@ fn ten_ms_post_echo_input_reports_the_first_unaccepted_asr_frame() {
         reference_blocks: 0,
         late_reference_blocks: 0,
     };
+    let update = || AsrEventKind::Partial {
+        open: vec![Word {
+            text: "example".into(),
+            start: 0.,
+            end: 0.01,
+            join: false,
+        }],
+        tail: Vec::new(),
+    };
+    asr.send(update()).unwrap();
     capture
         .tick(&args, &control, &[0.; 160], Instant::now())
         .unwrap();
+    assert!(events.try_recv().is_err());
+    args.show_text = true;
+    asr.send(update()).unwrap();
     let error = capture
         .tick(&args, &control, &[0.; 160], Instant::now())
         .unwrap_err();
     assert!(error.to_string().contains("frame 160"));
+    let event = events.try_recv().unwrap();
+    assert_eq!(event["type"], "recognition");
+    assert_eq!(event["update"]["open"][0]["text"], "example");
     assert_eq!(input.try_recv().unwrap(), [0.; 160]);
     assert!(control.lock().unwrap().idle());
 }

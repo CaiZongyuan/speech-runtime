@@ -3,8 +3,9 @@ use serde_json::json;
 use speech_runtime::{
     SpeechError, Ticket,
     audio::{AudioError, PcmPlayer, RenderReference},
+    reply::synthesize_segment,
     responder::{Responder, ResponseError},
-    tts::{PcmChunk, Segmenter, TtsEngine, TtsError, TtsEvent, TtsRequest},
+    tts::{Segmenter, TtsEngine, TtsError, TtsEvent, TtsRequest},
 };
 use std::{
     sync::{
@@ -54,13 +55,21 @@ pub(super) fn worker(
             }
         } else {
             stream(&job, &mut *responder, control, |deltas| {
-                synthesize(voice, &mut engine, &job.ticket, deltas, |chunk| {
-                    let frames = chunk.samples.len().try_into()?;
-                    let reserved = control.lock().unwrap().reserve(id, chunk.segment, frames);
+                synthesize(voice, &mut engine, &job.ticket, deltas, |event| {
+                    let reserved = match &event {
+                        TtsEvent::Pcm(chunk) => {
+                            let frames = chunk.samples.len().try_into()?;
+                            control.lock().unwrap().reserve(id, chunk.segment, frames)
+                        }
+                        TtsEvent::Word(word) => control.lock().unwrap().generated(word),
+                    };
                     if reserved == Err(SpeechError::Stale) && job.ticket.is_cancelled() {
                         return Ok(());
                     }
                     reserved?;
+                    let TtsEvent::Pcm(chunk) = event else {
+                        return Ok(());
+                    };
                     match player.push(&chunk.samples) {
                         Err(AudioError::Cancelled) if job.ticket.is_cancelled() => Ok(()),
                         result => Ok(result?),
@@ -137,7 +146,7 @@ pub(super) fn synthesize(
     engine: &mut impl TtsEngine,
     ticket: &Ticket,
     deltas: &Receiver<String>,
-    mut push: impl FnMut(PcmChunk) -> Result<()>,
+    mut push: impl FnMut(TtsEvent) -> Result<()>,
 ) -> Result<()> {
     let mut segmenter = Segmenter::default();
     let start = Instant::now();
@@ -164,19 +173,10 @@ pub(super) fn synthesize(
                 seed: voice.seed,
             };
             let mut failure = None;
-            let result = engine.synthesize(request, &|| ticket.is_cancelled(), &mut |event| {
-                if ticket.is_cancelled() {
-                    return Err(TtsError::Cancelled);
-                }
-                if let TtsEvent::Pcm(chunk) = event {
-                    if chunk.request != ticket.id() || chunk.segment != segment.id {
-                        return Err(TtsError::InvalidOutput("unexpected live PCM identity"));
-                    }
-                    if let Err(error) = push(chunk) {
-                        failure = Some(error);
-                        return Err(TtsError::Sink);
-                    }
-                    produced = true;
+            let result = synthesize_segment(ticket, engine, request, |event| {
+                if let Err(error) = push(event) {
+                    failure = Some(error);
+                    return Err(TtsError::Sink);
                 }
                 Ok(())
             });
@@ -186,7 +186,7 @@ pub(super) fn synthesize(
             if result == Err(TtsError::Cancelled) && ticket.is_cancelled() {
                 return Ok(());
             }
-            result?;
+            produced |= result? > 0;
         }
         if delta.is_none() {
             if !produced && !ticket.is_cancelled() {

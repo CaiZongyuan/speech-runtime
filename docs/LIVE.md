@@ -24,6 +24,16 @@ The [synthetic controller test](../apps/speech-cli/src/live/tests.rs) drives the
 | 390 ms | Callback confirms cutoff at cursor 300 | One cancellation while A still owns the engine |
 | 540 ms | Second utterance reaches its endpoint | Queue B, start B when A releases |
 
+## Match generated words to playback
+
+Use `speech_runtime::words::WordPlayback::new(ticket.clone())` once per generation. Feed each `GeneratedWord` to `generated` on the control worker. Pass accepted scheduler events from `report_render` and cancellation to `observe`. Collect the updates from both calls because a word timing can arrive after the corresponding PCM. Call `finish` after the last receipt. [Public Rust tests](../crates/speech-runtime/tests/words.rs)
+
+The tracker holds at most 256 pending timings and retains no text. Word indices start at zero in each increasing segment. The first accepted receipt of a segment establishes its origin on the generation's 24 kHz source clock. A word needs coverage through its exclusive end frame. A later segment cannot complete a previous word. Engine release can precede the final render. After invalidation, submit any last device prefix before the cutoff acknowledgement. On saturation, process available receipts and retry the same timing or stop the affected output.
+
+`speech duplex` includes synthetic `word_delivery` in its JSONL. The interrupted reply has two unconfirmed words and the second reply reaches frames 120 and 240. In the separate live-controller test above, the device cursor reaches 72 and 300 before cutoff. A third word ending at 480 stays unconfirmed.
+
+`speech talk --mic` reports `generated_word` followed by `rendered_word` or `unconfirmed_word`. Join records by request, segment and index. `estimated_end_frame_24k` is a source-frame estimate derived from device submissions. Hardware buffering and acoustic propagation require separate measurements. Add `--show-text` to print recognition revisions and generated word text to stdout for this session. Treat redirected text as private. The policy trace always omits text.
+
 ## Record and replay turn observations
 
 Use a fresh file for each trace. Add `--trace target/turns.jsonl` to `speech duplex` for the deterministic scenario or `--turn-trace target/live-turns.jsonl` to `speech talk --mic` for an explicitly requested local session. Replay either file with `speech replay --trace <file> --policy fixed-vad-eou-v1`. These files contain 10 ms observations, the evidence category, the reply state visible at each decision and the expected actions. They omit utterance content and PCM. The replay checks time continuity, action equality and a final step count. The scheduler receipt trace uses the separate [v1 scheduler format](../benchmarks/README.md).

@@ -2,7 +2,7 @@
 
 [English](PLAN.md) · [主 Roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1) · [术语表](../GLOSSARY.md) · [开发顺序](#5-实际实施顺序)
 
-**2026-12-29 · 开发版。** SDK 和 CLI 已跑通本地识别、合成及离线级联。实时宿主和评估器已有实现，B0 冻结仍需现场声学和独立留出集证据。英文版为工程决策主版本。[验证记录](VALIDATION.md)
+**2026-12-30 · 开发版。** SDK 和 CLI 已跑通本地识别、合成及离线级联。实时宿主和评估器已有实现，B0 冻结仍需现场声学和独立留出集证据。英文版为工程决策主版本。[验证记录](VALIDATION.md)
 
 ## 1. 项目定位、范围与设计原则
 
@@ -171,7 +171,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 - [x] 通过有界队列[异步读取识别事件](ASR.md#read-ordered-events-asynchronously)，覆盖背压重试、终止事件送达和解码错误传递。[测试](../crates/speech-asr/tests/events.rs)
 - [x] SDK 和 JSONL 命令行入口（`speech asr --file <wav>` 或 `speech asr --mic --language zh-Hans`）提供有序的临时、稳定、替换和语句结束事件，保留词间连接标记、时间戳与原始结果。默认识别语言为 `zh-Hans`，可选 `zh-Hant` 和 `en`。切换语言时新开会话，自动语言路由另行实验。[语言选择](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs#L89-L111) · [模型语言代码](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/index.html#L278-L294)
 - [x] 事件合并：`Commit` 是新增稳定词，`Partial(open, tail)` 是替换临时范围，`Replace` 是 tinypar 结束时可能全量替换前文。应用内暂存可修订；已插入其他应用中的文本不能静默被全量替换。实现 monotonic revision、去重、乱序丢弃、暂停、结束和取消。
-- [ ] 显式热词和授权上下文共用一个 ContextGraph，连续调用两个设置接口会覆盖前者。按来源、优先级、有效期和分数合并候选，限量后一次设置。上游使用 Aho-Corasick BPE token 路径，默认分数 1.3，拒绝单 token 热词。测试两种来源并用、开关、beam=1 与 beam>1、常见词和罕见词，记录缺席热词误插入率。[上下文设置](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/session.rs#L146-L163)
+- [x] 将显式热词、作用域内的词典提示和授权上下文按优先级限量合并，保留来源、有效期及分数，一次更新同一张图。用常见词、技术术语及缺席干扰词验证提示开关和 beam 1、4 四种组合。[SDK 筛选规则](ASR.md#select-hotwords-and-approved-context) · [合成样本结果](ASR-BENCH.md#technical-sample-results-2026-12-29)
 - [x] 默认 **Clean**，本地规则和词典负责保守去口头语、标点、格式及术语修正。**Verbatim** 保留口述原貌。**Compose** 由用户主动请求，由宿主注入改写服务，预览差异后再接受。拒绝或失败时保留原草稿。
 - [x] 提供可选的听写层，处理草稿编辑、冲突建议、接受、撤销和重做。通过公开的会话接口验证暂停、恢复、结束和取消。原始识别接口可独立使用。
 - [x] 宿主传入共用词典，条目包含标准写法、别名、ASR 热词、TTS 读音提示、分类及全局或项目作用域。识别、Clean 和语音合成分别读取需要的字段。例如“PyTorch”可以有“pytorch”别名和“pie torch”读音提示。测试项目词条隔离及读音提示对标准写法的保护。
@@ -186,10 +186,11 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 追踪 [#6](https://github.com/CaiZongyuan/speech-runtime/issues/6)。
 
 - [x] 可选 Mini 1 C ABI 适配器，RAII 管理句柄，同一工作线程串行调用，关闭遥测并限定回调生命周期。已测试的库报告 ABI 2.0.1，源码构建溯源待验证。[合成说明](TTS.md)
-- [ ] 流式 `neutts_synthesize_stream` / `neutts_synthesize_stream_words`；24kHz float PCM；回调返回 0 取消；词级时间戳与 PCM 均绑定代次/片段，播放游标独立。命令行支持文件与实际播放。不无限积累 waveform；有界队列、限流、背压。
+- [x] 验证文件输出、回调取消、首次加载及 14 条提示在模型预热后的首个 PCM 耗时。[CPU 计时](TTS.md#local-cpu-timing-2026-12-29)
+- [ ] 用 `speech tts --text ... --lang zh --voice ... --stream` 实测播放、队列背压、首次可听声音和拦截后的硬件尾音。
 - [x] 取消时立即使代次失效，拒绝迟到音频块并请求引擎协作停止。最终输出队列的管理方确认送播拦截后发出一次 `Cancelled`。通过 `wait_released()` 单独等待引擎资源释放。按送播回执更新交付历史，并报告硬件延迟估计。[ADR 0005](adr/0005-cancellation-and-engine-release.md)
 - [x] 上游每次调用接收完整文本且最长约 30s，所以自研 text segmenter：识别句界/短语、缩写、小数、代码、长度与等待时间；LLM Token stream 先入缓冲再产生文本片段。输出流式不等于无界输入流式。
-- [ ] Cancel：回调停止合成，丢弃该代次未播放 PCM，拒绝所有迟到 chunk，旧 LLM Token 也不能继续发声。根据 actual render cursor 估计播放到的词，记录设备缓冲及不确定性。
+- [x] 取消时拒绝迟到的音频和回复文本，用已接受的送播回执核对每个词的完成情况。被截断的词标为未确认。[合成回执测试](../crates/speech-runtime/tests/words.rs)
 - [x] 建立中英混读语料：普通英文词、缩写 API/GPU、PyTorch/AlphaFold 等大小写混合、版本号、5 mg/mL 数值单位、代码名与人名；不同类型分别指定应按单词读还是拼读。
 - [ ] T0 原始 NeuTTS；T1 保留拉丁字母 run；T2 发音词典与缩写判别；T3 混合 G2P（仅模型符号兼容时）；T4 分段多语言合成及跨段音色、韵律检查。保持最小改动和源码可追溯；如确实验证则考虑提交上游。若修复前端不能自然中英混读，记录负结果而非宣称修复。
 - [ ] 可选多语言 sherpa-onnx TTS 对比；NeuTTS 浏览器原生部署单独做 Spike，不阻塞原生 baseline。
@@ -205,7 +206,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 - [ ] B0 最小实现：TinyASR EOU + 静音 fallback；固定 VAD 与状态机。动作 WAIT、PREFILL（B0 默认不启用）、COMMIT/RESPOND、PAUSE、RESUME、CANCEL/BARGE_IN、BACKCHANNEL，记录决策原因/版本/阈值。ASR 句子冻结不等于用户话轮已结束。
 - [ ] Capture/Turn/Response/Output 独立状态；turn & generation ID；取消 responder、TTS、播放队列，丢弃迟到 token/PCM，Fast path 和 Confirmation path 独立。对话历史尽可能基于实际已经播放的内容。
 - [x] 用离线 Mock 和可选 HTTP 流式接口测试 `Responder` 的增量文本、完成、错误、取消和过期事件。话轮策略与外部服务执行解耦。[控制器测试](LIVE.md#verify-without-devices-or-models) · [本地回环测试](VALIDATION.md#recognition-and-synthesis)
-- [ ] SDK 事件流提供转写、话轮状态、生成与送播的词、暂停、恢复和取消事件。用 CLI 验证离线级联，演示端可观察同一事件流。
+- [x] SDK 提供转写修订、话轮状态、生成与送播的词、暂停、恢复和取消事件。用 CLI 验证离线级联和合成打断场景。[逐词送播](LIVE.md#match-generated-words-to-playback) · [证据](VALIDATION.md)
 - [ ] Comparator：Euphon VAD-R 的双通道 20ms，DuplexTurn Nano 的 40ms 接口；验证实际 ONNX 文件、缓存、heads、输入采样率、语言、输出、状态更新和 license。浏览器 EOU demo 不代表双通道 barge/backchannel 全部验证。模型需持续上下文时不得随意停止；测试神经模型与 B0 的公平比较。
 
 验收时应能边说边听，受控 echo-only 场景中不会自行触发回复，简单附和或正常思考时不会误打断。确认打断后，旧代次的语音不能再次播放。覆盖用户接着说、暂停、重叠、取消竞态、设备错误、Responder 异常与断线。使用确定性 Mock 回放和真人测试，测量 false cutoff、endpoint wait、barge-in P/R、false interruptions、起声到暂停与停止、EOT 到首个可听回复、CPU/RSS 和 p50/p95。60 分钟内队列有界且无持续增长。
@@ -266,7 +267,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 
 ### M5 — 跨平台 SDK、移动设备、浏览器与授权
 
-移动 SDK 通过 [Android JNI](ANDROID.md) 和 [Swift](IOS.md) 提供带时间戳的 PCM 与流式识别接口。OnePlus PHK110 真机已验证原生识别和 Java PCM，Android 16 模拟器已验证 Java 识别。iPhone 真机与实际音频路由验证仍待完成。[平台证据](VALIDATION.md#android)
+移动 SDK 通过 [Android JNI](ANDROID.md) 和 [Swift](IOS.md) 提供带时间戳的 PCM 与流式识别接口。OnePlus PHK110 真机已验证原生识别和 Java PCM，Android 16 模拟器已验证 Java 识别，iOS 18.5 模拟器已运行 Swift 无模型测试。iPhone 真机与实际音频路由验证仍待完成。[平台证据](VALIDATION.md#android)
 
 追踪 [#2](https://github.com/CaiZongyuan/speech-runtime/issues/2)。不阻塞 M1/M2 的真实原生运行。
 

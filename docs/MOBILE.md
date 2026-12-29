@@ -49,7 +49,7 @@ $ndkBin = Join-Path $env:LOCALAPPDATA 'Android/Sdk/ndk/27.1.12297006/toolchains/
 | Windows x64 | MSVC C11 PCM caller (33 checks), scheduler caller matching all 16 fixture records, desktop JVM synthetic JNI lifecycle | Physical audio interruption and route changes |
 | Android ARM64 | NDK r27b link with 16 KiB alignment. PCM, scheduler, Java PCM lifecycle and C recognition on OnePlus PHK110 | Java recognition on ARM64, app integration, audio routes, calls and thermal soak |
 | Android x86-64 emulator | Android 16 ART with JNI checks, streaming Java ASR in all three language modes | Physical audio and device performance |
-| iOS ARM64 device and simulator | Release archives, Apple SDK C link, XCFramework and Swift PCM test bundle build in CI | Swift recognition with local assets and audio validation on a physical iPhone |
+| iOS device and simulator | ARM64 release archives and Apple SDK C link, XCFramework, model-free Swift checks on an x86-64 iPhone 16 simulator running iOS 18.5 | Swift recognition with local assets and audio validation on a physical iPhone |
 
 The [CI workflow](../.github/workflows/ci.yml) includes Android and Apple SDK C link jobs. The [Windows C instructions](../crates/speech-ffi/README.md#windows-c-smoke-test) run the synthetic consumers. The 25 C symbols comprise nine PCM, thirteen scheduler and three ticket functions. Enabling `tinyasr` adds [seven recognizer functions](ASR-FFI.md). See the [device evidence](VALIDATION.md#android) for test inputs and scope.
 

@@ -2,7 +2,7 @@
 
 [简体中文](PLAN.zh-CN.md) · [Roadmap #1](https://github.com/CaiZongyuan/speech-runtime/issues/1) · [Glossary](../GLOSSARY.md) · [Delivery plan](#5-delivery-plan)
 
-**2026-12-29 · Development build.** Local ASR, TTS and the offline cascade run through the SDK and CLI. The live host and evaluator are implemented. Hardware and holdout evidence still gate B0. [Verification record](VALIDATION.md)
+**2026-12-30 · Development build.** Local ASR, TTS and the offline cascade run through the SDK and CLI. The live host and evaluator are implemented. Hardware and holdout evidence still gate B0. [Verification record](VALIDATION.md)
 
 ## 1. Product thesis and constraints
 
@@ -192,7 +192,7 @@ TinyASR's [Session](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3
 - [x] Provide bounded [asynchronous recognition events](ASR.md#read-ordered-events-asynchronously) with retryable input pressure, terminal delivery and decoder failure propagation. [Tests](../crates/speech-asr/tests/events.rs)
 - [x] Expose ordered partial, stable, replacement and end-of-utterance events through the SDK and JSONL CLI (`speech asr --file <wav>` or `speech asr --mic --language zh-Hans`). Preserve word join flags, timestamps and the raw transcript. Default recognition to `zh-Hans`, also offer `zh-Hant` and `en`, and start a new session on language change. Evaluate automatic language routing separately. [TinyASR language selection](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/lib.rs#L89-L111) · [Model codes](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/index.html#L278-L294)
 - [x] Revision protocol: monotonic revisions with utterance/segment IDs, provisional replacement, append committed region, explicit document replacement; handle tinypar full Replace only before app-level submission or show a suggested replacement. Never silently modify already inserted external text. Unit-test duplicate/out-of-order events, pause, finish and cancel.
-- [ ] Combine explicit hotwords and approved context into a bounded selection with scores, expiry and provenance. TinyASR’s two context setters overwrite the same graph. Apply the selection once and test both sources together. Compare on/off, beam=1 vs beam>1, rare vs common and absent hotword precision. [Context setters](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/src/session.rs#L146-L163)
+- [x] Combine explicit hotwords, scoped hints and approved context with bounded selection, score, expiry and provenance. Apply both fields in one graph update. Exercise common and technical terms and absent distractors at beam 1 and 4 with hints enabled and disabled. [SDK selection](ASR.md#select-hotwords-and-approved-context) · [Synthetic results](ASR-BENCH.md#technical-sample-results-2026-12-29)
 - [x] Default to **Clean** using deterministic local punctuation, conservative disfluency removal, formatting and dictionary corrections. **Verbatim** preserves the spoken wording. **Compose** previews an explicit rewrite through a host-injected provider. Show a diff for acceptance and keep the original draft available if the user rejects the rewrite or the provider fails.
 - [x] Provide an optional dictation layer for draft edits, conflict suggestions, accept, undo and redo. Exercise pause, resume, finish and cancel through the public session API. Keep raw recognition usable independently of the draft.
 - [x] Accept a shared dictionary from the host. Each entry has a preferred spelling, aliases, ASR hints, TTS pronunciation hints, category and global or project scope. Use the applicable fields in recognition, Clean and synthesis. For example, “PyTorch” can have the alias “pytorch” and the spoken form “pie torch”. Test that project entries stay within scope and pronunciation hints never change displayed spelling.
@@ -215,7 +215,8 @@ Tracking issue: [#6](https://github.com/CaiZongyuan/speech-runtime/issues/6)
 
 ## Tasks
 - [x] Native optional Mini 1 C ABI adapter with RAII handles, on-worker serialization, disabled telemetry and bounded callback lifetimes. The tested library reports ABI 2.0.1. Rebuilding the exact source pin remains a separate provenance check. [TTS](TTS.md)
-- [ ] CLI `speech tts --text ... --lang zh --voice ... --stream` with file and real playback. Use bound chunk queue, backpressure; do not accumulate full unbounded waveform. Measure cold/warm load and time-to-first PCM vs first actual audible render separately.
+- [x] Exercise file output, cancellation, initial model open and warm first PCM through 14 prompts. [CPU timing](TTS.md#local-cpu-timing-2026-12-29)
+- [ ] Measure real playback through `speech tts --text ... --lang zh --voice ... --stream`, queue pressure, first audible sound and hardware tail after cutoff.
 - [x] Streaming token→clause/segment buffer: sentence/phrase boundaries, abbreviations, decimals, code spans, max length/time budget, incremental text assembly and no repeated tokens. Synthesis chunks carry generation and segment IDs.
 - [x] On cancellation, invalidate the generation immediately, reject stale chunks and request cooperative stop. Emit `Cancelled` once the final output owner confirms the cutoff. Offer a separate `wait_released()` for engine resources. Derive delivered history from render receipts and report estimated hardware latency. [ADR 0005](adr/0005-cancellation-and-engine-release.md)
 - [x] Add bilingual pronunciation corpus with ordinary English words (hello, transformer), acronyms (API, GPU), mixed case (PyTorch, AlphaFold), numbers/units (5 mg/mL, v2.1), code identifiers and names. Separate cases intended to spell vs speak as words.
@@ -252,7 +253,7 @@ microphone → AEC/NS → 16k capture → ASR + fast VAD/EOU
 - [ ] Baseline policy B0: endpoint from TinyASR EOU + silence fallback and explicit thresholds, interrupt from fast VAD + confirmation; define WAIT, PREFILL (off by default for B0), COMMIT/RESPOND, PAUSE, RESUME, CANCEL/BARGE_IN, BACKCHANNEL. Log decision reason, confidence if available and version. Do not assume ASR EOU equals conversation EOT.
 - [ ] Orthogonal capture/turn/output states; unique generation and turn IDs. Capture remains live even when responder waits. Cancel generation and TTS concurrently, clear render buffer, reject stale tokens/PCM. Update context only with what was actually rendered plus explicit estimates/unknown.
 - [x] Exercise `Responder` with an offline mock and an optional streaming HTTP adapter. Test deltas, completion, errors, cancellation and stale work. Keep provider execution outside the turn policy. [Controller tests](LIVE.md#verify-without-devices-or-models) · [Loopback test](VALIDATION.md#recognition-and-synthesis)
-- [ ] Expose transcript, turn state, generated and rendered words, pause, resume and cancellation in the SDK event stream. Exercise the offline cascade through the CLI. The demos can inspect the same stream.
+- [x] Expose recognition revisions, turn state, generated and rendered words, pause, resume and cancellation. Exercise the offline cascade and synthetic interruption through the CLI. [Word delivery](LIVE.md#match-generated-words-to-playback) · [Evidence](VALIDATION.md)
 - [ ] Comparator adapters: Euphon VAD-R (model card reports dual input, 20 ms), DuplexTurn Nano (upstream example 40 ms aligned user/agent frames). Pin exact ONNX graphs and runtime/thresholds; separate mono EOT from true two-channel barge/backchannel models. Explicitly verify supported heads, state inputs/outputs, actual playback flags, latency, and Chinese generalization. Call models continuously when required for state; disabling must not drop history silently.
 
 ## Acceptance
@@ -320,7 +321,7 @@ Tracking issue: [#8](https://github.com/CaiZongyuan/speech-runtime/issues/8)
 
 ### 3.7 [M5] Cross-platform SDKs, browser/mobile feasibility and redistribution review
 
-The mobile SDK exposes timestamped PCM and streaming ASR through [Android JNI](ANDROID.md) and [Swift](IOS.md). OnePlus PHK110 tests cover native recognition and Java PCM. Java recognition ran on an Android 16 emulator. Physical iPhone and audio-route validation are pending. [Platform evidence](VALIDATION.md#android)
+The mobile SDK exposes timestamped PCM and streaming ASR through [Android JNI](ANDROID.md) and [Swift](IOS.md). OnePlus PHK110 tests cover native recognition and Java PCM. Java recognition ran on an Android 16 emulator. Model-free Swift tests ran on an iOS 18.5 simulator. Physical iPhone and audio-route validation are pending. [Platform evidence](VALIDATION.md#android)
 
 Tracking issue: [#2](https://github.com/CaiZongyuan/speech-runtime/issues/2)
 
