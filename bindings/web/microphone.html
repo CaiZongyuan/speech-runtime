@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speech Runtime microphone check</title>
+<p>Check microphone frames locally. Capture stops when you leave this page or change devices.</p>
+<button id="start">Start microphone</button>
+<button id="stop" disabled>Stop</button>
+<output id="status">Stopped</output>
+<script type="module">
+  import { createMicrophone } from "./browser.mjs";
+
+  const start = document.querySelector("#start");
+  const stop = document.querySelector("#stop");
+  const status = document.querySelector("#status");
+  let frames, dropped, lastUpdate;
+  const mic = createMicrophone({
+    onBlock(info) {
+      frames += info.accepted;
+      dropped += info.dropped;
+      const now = performance.now();
+      if (now - lastUpdate < 250) return;
+      lastUpdate = now;
+      status.value = `${info.sampleRate} Hz · ${frames} frames accepted · ${dropped} dropped`;
+    },
+    onStop(reason, error) {
+      start.disabled = false;
+      stop.disabled = true;
+      status.value = error?.message ?? `Stopped (${reason})`;
+    },
+  });
+  start.onclick = async () => {
+    start.disabled = true;
+    stop.disabled = false;
+    frames = dropped = lastUpdate = 0;
+    status.value = "Waiting for microphone access…";
+    try {
+      if (await mic.start()) status.value = "Capturing…";
+    } catch (error) {
+      start.disabled = false;
+      stop.disabled = true;
+      status.value = error.message;
+    }
+  };
+  stop.onclick = mic.stop;
+</script>
+</html>
