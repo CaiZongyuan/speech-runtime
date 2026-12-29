@@ -257,6 +257,75 @@ aside {
 aside > .line {
   min-height: 32px;
 }
+.speech-controls,
+.terms,
+.terms [data-slot="field"] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.speech-controls {
+  font-size: 12px;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 20px;
+}
+.speech-controls > h2 {
+  margin-top: 14px;
+}
+.device-trigger,
+.terms input,
+.terms textarea {
+  width: 100%;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  border: 1px solid #898d94;
+  font-size: 13px;
+}
+.device-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.device-list {
+  width: var(--anchor-width);
+  max-height: min(300px, var(--available-height));
+  overflow-y: auto;
+  padding: 4px;
+  background: white;
+  border: 1px solid var(--color-border);
+  box-shadow: 0 6px 20px #0002;
+  border-radius: 10px;
+}
+.device-list [data-slot="select-item"] {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.device-list [data-selected] {
+  font-weight: 650;
+}
+.device-list [data-highlighted] {
+  color: white;
+  background: var(--color-accent);
+}
+.terms {
+  margin-top: 32px;
+}
+.terms textarea {
+  margin: 0;
+  font-family: monospace;
+}
+.stop {
+  background: #a62c26;
+}
+.stop:hover {
+  background: #86211c;
+}
 .dropzone {
   text-align: center;
   background: white;

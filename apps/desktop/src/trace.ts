@@ -55,6 +55,7 @@ const scheduler = z.object({
   ]),
   waiting: count,
 })
+const word = z.object({ text: z.string(), start: z.number(), end: z.number(), join: z.boolean().optional() })
 const asr = z.object({
   sequence: count,
   revision: count,
@@ -62,6 +63,17 @@ const asr = z.object({
   raw_text: z.string(),
   stable_text: z.string(),
   text: z.string().optional(),
+  cleanup_fallback: z.boolean().optional(),
+  schema_version: z.literal(1).optional(),
+  segment_id: count.optional(),
+  language: z.enum(["en", "zh-Hans", "zh-Hant"]).optional(),
+  source_time_ns: count.optional(),
+  observed_time_ns: count.optional(),
+  words: z.array(word).optional(),
+  open: z.array(word).optional(),
+  tail: z.array(word).optional(),
+  at: z.number().optional(),
+  p: level.optional(),
   session_id: z.union([count, z.string()]).optional(),
   available_ns: count.optional(),
   source_ns: count.optional(),
@@ -74,7 +86,7 @@ export type Trace = {
   name: string
   rows: Observation[]
   peaks: Map<number, number[]>
-  source: "file" | "verified" | "sample"
+  source: "file" | "verified" | "sample" | "capture"
 }
 export const maxBytes = 2 * 1024 * 1024
 const maxRows = 4096
@@ -85,7 +97,7 @@ export class InvalidTrace extends Error {
   }
 }
 
-export function parseTrace(contents: string): Observation[] {
+export function parseTrace(contents: string, prior?: Observation): Observation[] {
   const encoder = new TextEncoder()
   if (encoder.encode(contents).length > maxBytes) throw new InvalidTrace()
   const lines = contents
@@ -94,12 +106,12 @@ export function parseTrace(contents: string): Observation[] {
     .split("\n", maxRows + 1)
   if (lines.length > maxRows) throw new InvalidTrace(maxRows + 1)
   const rows: Observation[] = []
-  let clock = 0
+  let clock = prior?.available_ns ?? 0
   for (const [index, line] of lines.entries()) {
     try {
       if (encoder.encode(line).length > 65536) throw new Error()
       const row = record.parse(JSON.parse(line))
-      const previous = rows.at(-1)
+      const previous = rows.at(-1) ?? prior
       const isAsr = "type" in row
       if (previous && (row.sequence !== previous.sequence + 1 || isAsr !== ("type" in previous))) {
         throw new Error()
@@ -115,7 +127,9 @@ export function parseTrace(contents: string): Observation[] {
           "type" in previous &&
           (previous.type === "final" ||
             row.session_id !== previous.session_id ||
-            row.revision < previous.revision)
+            row.revision < previous.revision ||
+            (row.observed_time_ns ?? Infinity) < (previous.observed_time_ns ?? 0) ||
+            (row.source_time_ns ?? Infinity) < (previous.source_time_ns ?? 0))
         ) {
           throw new Error()
         }
@@ -160,11 +174,14 @@ const reply = z.object({
   events: z.array(scheduler).min(1).max(maxRows),
   levels: z.array(z.tuple([count, z.array(level).max(256)])).max(maxRows),
 })
-let nextId = 0
+let nextId = crypto.getRandomValues(new Uint32Array(1))[0]
 
-export function runScheduler(name: string, trace?: string): Promise<Trace> {
-  const id = ++nextId
-  const command = trace === undefined ? { op: "sample" } : { op: "verify", trace }
+export function requestId() {
+  nextId = (nextId + 1) >>> 0
+  return nextId
+}
+
+export function sendRequest(command: object, id = requestId()): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const timeout = window.setTimeout(fail, 8000)
     function cleanup() {
@@ -185,13 +202,8 @@ export function runScheduler(name: string, trace?: string): Promise<Trace> {
           reject(new InvalidTrace(data.line))
           return
         }
-        const response = reply.parse(data)
-        resolve({
-          name,
-          rows: response.events,
-          peaks: new Map(response.levels),
-          source: trace === undefined ? "sample" : "verified",
-        })
+        if (data.version !== 1) return fail()
+        resolve(data)
       } catch {
         fail()
       }
@@ -204,6 +216,17 @@ export function runScheduler(name: string, trace?: string): Promise<Trace> {
       fail()
     }
   })
+}
+
+export async function runScheduler(name: string, trace?: string): Promise<Trace> {
+  const command = trace === undefined ? { op: "sample" } : { op: "verify", trace }
+  const response = reply.parse(await sendRequest(command))
+  return {
+    name,
+    rows: response.events,
+    peaks: new Map(response.levels),
+    source: trace === undefined ? "sample" : "verified",
+  }
 }
 
 export async function openTrace(file: File): Promise<Trace> {

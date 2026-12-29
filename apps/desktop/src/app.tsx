@@ -45,6 +45,8 @@ import { Button, buttonVariants } from "./components/ui/button"
 import { Textarea } from "./components/ui/textarea"
 import { intervals, labels, languages, preferenceKey, preferences, type Pace } from "./i18n"
 import { initial, observation, sessionReducer } from "./session"
+import { useNative } from "./native"
+import { DictionarySettings, SpeechControls, Stop } from "./speech-controls"
 import {
   eventName,
   InvalidTrace,
@@ -58,6 +60,7 @@ import {
 function useSession() {
   const [session, dispatch] = useReducer(sessionReducer, initial)
   const [prefs, setPrefs] = useState(preferences)
+  const native = useNative(dispatch, prefs.recognition)
   const [storageError, setStorageError] = useState(false)
   const { trace, cursor, running } = session
   useEffect(() => {
@@ -73,7 +76,7 @@ function useSession() {
       setStorageError(true)
     }
   }, [prefs])
-  return { session, dispatch, prefs, setPrefs, storageError, t: labels[prefs.locale] }
+  return { session, dispatch, prefs, setPrefs, storageError, native, t: labels[prefs.locale] }
 }
 const Studio = createContext<ReturnType<typeof useSession> | null>(null)
 function useStudio() {
@@ -102,6 +105,7 @@ function App() {
             {session.cursor > 0 && <small>{session.cursor}</small>}
           </Link>
         </nav>
+        <Stop native={studio.native} t={t} />
         <div className="host">
           <span />
           {window.nsh ? t.local + " SDK" : t.web}
@@ -119,18 +123,21 @@ function App() {
 }
 
 function Source() {
-  const { t, session, dispatch } = useStudio()
+  const { t, session, dispatch, native, prefs, setPrefs } = useStudio()
   const { trace, cursor, draft, submitted } = session
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<InvalidTrace | "bridge" | null>(null)
-  const [pending, setPending] = useState<Trace | "clear" | null>(null)
+  const [pending, setPending] = useState<Trace | "clear" | "capture" | null>(null)
+  const disabled = loading || !!native.operation
   const navigate = useNavigate()
   const path = useRouterState({ select: (state) => state.location.pathname })
   const recent = trace?.rows.slice(Math.max(0, cursor - 4), cursor).reverse()
 
-  function apply(next: Trace | "clear") {
+  function apply(next: Trace | "clear" | "capture") {
     setError(null)
-    if (next === "clear") {
+    if (next === "capture") {
+      void native.run("capture")
+    } else if (next === "clear") {
       dispatch({ type: "clear" })
     } else {
       dispatch({ type: "open", trace: next })
@@ -147,7 +154,7 @@ function Source() {
   }, [pending, needsReview])
 
   async function load(file?: File) {
-    if (loading) return
+    if (disabled) return
     setError(null)
     setLoading(true)
     try {
@@ -161,10 +168,21 @@ function Source() {
 
   return (
     <aside>
+      {window.nsh && (
+        <SpeechControls
+          native={native}
+          t={t}
+          loading={loading}
+          recognition={prefs.recognition}
+          setRecognition={(recognition) => setPrefs({ ...prefs, recognition })}
+          start={() => setPending("capture")}
+          draft={draft.text}
+        />
+      )}
       <div className="line">
         <h2>{t.source}</h2>
         {(trace || draft.text || draft.protected) && (
-          <Button variant="ghost" size="sm" disabled={loading} onClick={() => setPending("clear")}>
+          <Button variant="ghost" size="sm" disabled={disabled} onClick={() => setPending("clear")}>
             <Plus />
             {t.fresh}
           </Button>
@@ -173,7 +191,7 @@ function Source() {
       <FileInput
         value={[]}
         accept=".jsonl,.ndjson"
-        disabled={loading}
+        disabled={disabled}
         aria-label={t.source}
         maxSize={maxBytes}
         onReject={() => setError(new InvalidTrace())}
@@ -183,7 +201,7 @@ function Source() {
       >
         <FileInputDropzone className="dropzone">
           <FileJson size={23} strokeWidth={1.5} />
-          <FileInputTrigger className={buttonVariants({ variant: trace ? "outline" : "default" })}>
+          <FileInputTrigger className={buttonVariants({ variant: trace || window.nsh ? "outline" : "default" })}>
             <Upload />
             {loading ? t.loading : t.open}
           </FileInputTrigger>
@@ -191,7 +209,7 @@ function Source() {
         </FileInputDropzone>
       </FileInput>
       {window.nsh && (
-        <Button variant="outline" disabled={loading} onClick={() => load()}>
+        <Button variant="outline" disabled={disabled} onClick={() => load()}>
           <Terminal />
           {t.sample}
         </Button>
@@ -286,7 +304,7 @@ function PaceControl() {
 }
 
 function Settings() {
-  const { t, prefs, setPrefs, storageError } = useStudio()
+  const { t, prefs, setPrefs, storageError, native } = useStudio()
   return (
     <section>
       <h1>{t.settings}</h1>
@@ -306,6 +324,7 @@ function Settings() {
       </SegmentedControl>
       <PaceControl />
       <p>{t.paceHint}</p>
+      {window.nsh && <DictionarySettings native={native} t={t} />}
       <h2>
         <ShieldCheck />
         {t.privacy}
@@ -317,8 +336,29 @@ function Settings() {
 }
 
 function Transport() {
-  const { session, t, dispatch } = useStudio()
+  const { session, t, dispatch, native } = useStudio()
   const { trace, running, cursor } = session
+  const { operation, levels, submitted } = native
+  if (operation && operation.type !== "devices") {
+    const capture = operation.type === "capture"
+    const ready = capture ? operation.listening : !!submitted
+    return (
+      <footer>
+        {capture ? (
+          <div className="wave" aria-label={t.currentLevel} role="img">
+            {levels.map(({ value, id }) => (
+              <i key={id} style={{ height: Math.max(2, value * 38) }} />
+            ))}
+          </div>
+        ) : (
+          <small className="flex-1">{t.submittedFrames} · {submitted ?? 0}</small>
+        )}
+        <div role="status" className="position">
+          <strong>{operation.stopping ? t.stopping : !ready ? t.preparing : capture ? t.listening : t.speaking}</strong>
+        </div>
+      </footer>
+    )
+  }
   const done = trace && cursor === trace.rows.length
   const status = !trace ? t.idle : running ? t.running : done ? t.done : t.paused
   const label = running ? t.pause : done ? t.replay : t.play
@@ -374,11 +414,18 @@ function Transport() {
 }
 
 function Dictation() {
-  const { session, dispatch, t } = useStudio()
+  const { session, dispatch, t, native } = useStudio()
   const { draft, submitted, undo, redo } = session
+  const starting = native.operation?.type === "capture" && !native.operation.listening
   const row = observation(session)
   const asr = row && "type" in row ? row : undefined
   const [copyStatus, setCopyStatus] = useState<"copied" | "copyError" | null>(null)
+  const [preview, setPreview] = useState<{ source: typeof draft; text: string }>()
+  async function previewClean() {
+    setPreview(undefined)
+    const text = await native.clean(draft.text)
+    if (text !== undefined) setPreview({ source: draft, text })
+  }
   useEffect(() => {
     if (copyStatus) {
       const timer = setTimeout(() => setCopyStatus(null), 2400)
@@ -404,7 +451,7 @@ function Dictation() {
               size="icon"
               title={t.undo}
               aria-label={t.undo}
-              disabled={!undo.length}
+              disabled={starting || !undo.length}
               onClick={() => dispatch({ type: "undo" })}
             >
               <Undo2 />
@@ -414,7 +461,7 @@ function Dictation() {
               size="icon"
               title={t.redo}
               aria-label={t.redo}
-              disabled={!redo.length}
+              disabled={starting || !redo.length}
               onClick={() => dispatch({ type: "redo" })}
             >
               <Redo2 />
@@ -454,10 +501,11 @@ function Dictation() {
                 <em>{asr.raw_text.slice(asr.stable_text.length)}</em>
               </>
             ) : (
-              <p>{t.waiting}</p>
+              <p>{native.operation?.listening ? t.listening : t.waiting}</p>
             )}
           </div>
         </section>
+        {asr?.cleanup_fallback && <p role="alert">{t.fallback}</p>}
         <div className="line draft-head">
           <h2>
             {t.draft}
@@ -469,7 +517,7 @@ function Dictation() {
               </small>
             )}
           </h2>
-          {asr && draft.protected && !submitted && (
+          {asr && draft.protected && !submitted && !starting && (
             <Button variant="outline" size="sm" onClick={() => dispatch({ type: "follow" })}>
               {t.follow}
             </Button>
@@ -478,20 +526,36 @@ function Dictation() {
         <Textarea
           aria-label={t.draft}
           placeholder={t.typeHere}
-          readOnly={submitted}
+          readOnly={submitted || starting}
           value={draft.text}
           spellCheck={false}
           autoComplete="off"
           onValueChange={(text) => dispatch({ type: "edit", text })}
         />
+        {preview?.source === draft && !submitted && !native.operation && (
+          <section className="raw">
+            <div className="line">
+              <h2>{t.clean}</h2>
+              {preview.text !== draft.text && (
+                <Button size="sm" onClick={() => dispatch({ type: "edit", text: preview.text })}>{t.apply}</Button>
+              )}
+            </div>
+            <div className="transcript">{preview.text === draft.text ? t.unchanged : preview.text}</div>
+          </section>
+        )}
         <div className="line actions">
           <small>
             {Array.from(draft.text).length} {t.characters}
           </small>
+          {window.nsh && !submitted && (
+            <Button variant="outline" className="ml-auto" disabled={!!native.operation || !draft.text.trim()} onClick={previewClean}>
+              {t.preview}
+            </Button>
+          )}
           {submitted ? (
             <p role="status">{t.submittedHint}</p>
           ) : (
-            <Button disabled={!draft.text.trim()} onClick={() => dispatch({ type: "submit" })}>
+            <Button disabled={starting || !draft.text.trim()} onClick={() => dispatch({ type: "submit" })}>
               <Check />
               {t.submit}
             </Button>

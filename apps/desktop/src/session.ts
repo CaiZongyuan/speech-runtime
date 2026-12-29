@@ -1,8 +1,9 @@
-import type { Trace } from "./trace"
+import type { Observation, Trace } from "./trace"
 
 type Draft = { text: string; revision: number; protected: boolean }
 type Session = {
   trace?: Trace
+  capture?: number
   cursor: number
   running: boolean
   draft: Draft
@@ -18,8 +19,11 @@ export const initial: Session = {
   redo: [],
   submitted: false,
 }
-type Action =
+export type Action =
   | { type: "open"; trace: Trace }
+  | { type: "listen"; job: number }
+  | { type: "append"; job: number; rows: Observation[]; name: string }
+  | { type: "end"; job: number }
   | { type: "edit"; text: string }
   | { type: "tick"; trace: Trace; cursor: number }
   | { type: "play" | "pause" | "step" | "undo" | "redo" | "follow" | "submit" | "clear" }
@@ -31,7 +35,8 @@ export function observation(session: Session) {
 function latest(session: Session): Draft {
   const row = observation(session)
   if (!row || !("raw_text" in row)) return initial.draft
-  return { text: row.raw_text, revision: row.revision, protected: false }
+  const text = session.trace?.source === "capture" ? row.text ?? row.raw_text : row.raw_text
+  return { text, revision: row.revision, protected: false }
 }
 
 function advance(session: Session): Session {
@@ -52,6 +57,18 @@ export function sessionReducer(state: Session, action: Action): Session {
       return initial
     case "open":
       return advance({ ...initial, trace: action.trace, running: true })
+    case "listen":
+      return { ...initial, capture: action.job }
+    case "append": {
+      if (state.capture !== action.job) return state
+      const rows = [...(state.trace?.rows ?? []), ...action.rows]
+      const trace: Trace = { rows, source: "capture", name: action.name, peaks: new Map() }
+      const next = { ...state, trace, cursor: rows.length }
+      if (!state.submitted && !state.draft.protected) next.draft = latest(next)
+      return next
+    }
+    case "end":
+      return state.capture === action.job ? { ...state, capture: undefined } : state
     case "tick":
       if (!state.running || action.trace !== state.trace || action.cursor !== state.cursor) return state
       return advance(state)

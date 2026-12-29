@@ -1,4 +1,9 @@
-//! A bounded, synchronous control bridge. Each replay owns its own SDK instance.
+//! The shell owns one speech host. Each replay owns its own SDK instance.
+#[cfg(feature = "speech")]
+mod live;
+#[cfg(feature = "speech")]
+pub use live::Host;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use speech_runtime::{
@@ -21,7 +26,13 @@ struct Request {
 #[serde(rename_all = "snake_case", tag = "op", deny_unknown_fields)]
 enum Command {
     Sample {},
-    Verify { trace: String },
+    Verify {
+        trace: String,
+    },
+    #[cfg(feature = "speech")]
+    Native {
+        action: live::Action,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -165,19 +176,23 @@ fn sample_levels(rows: &[Record]) -> Result<Vec<(usize, Vec<f32>)>, usize> {
     Ok(levels)
 }
 
-pub fn reply(message: &str) -> String {
-    let invalid = || json!({"version": 1, "id": 0, "error": "invalid_request"}).to_string();
+fn invalid() -> String {
+    json!({"version": 1, "id": 0, "error": "invalid_request"}).to_string()
+}
+
+fn parse(message: &str) -> Option<Request> {
     if message.len() > MAX_BYTES * 2 {
-        return invalid();
+        return None;
     }
-    let Ok(Request {
-        version: 1,
-        id,
-        command,
-    }) = serde_json::from_str(message)
-    else {
-        return invalid();
-    };
+    let request: Request = serde_json::from_str(message).ok()?;
+    (request.version == 1).then_some(request)
+}
+
+pub fn reply(message: &str) -> String {
+    parse(message).map_or_else(invalid, replay_reply)
+}
+
+fn replay_reply(Request { id, command, .. }: Request) -> String {
     let (source, sample) = match &command {
         Command::Sample {} => (SAMPLE, true),
         Command::Verify { trace } if trace.len() <= MAX_BYTES => (trace.as_str(), false),

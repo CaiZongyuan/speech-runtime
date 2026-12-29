@@ -54,6 +54,19 @@ test("a delayed tick cannot advance a paused or replaced session", () => {
   expect(sessionReducer(finished, { type: "follow" })).toBe(finished)
 })
 
+test("native ASR polling preserves word timing and rejects late or discontinuous batches", () => {
+  const lines = readFileSync("src/test/recognition-v1.jsonl", "utf8").trim().split(/\r?\n/)
+  const [first] = parseTrace(lines[0])
+  expect(first).toMatchObject({ open: [{ join: true, end: 0.03125 }], observed_time_ns: 45000000 })
+  const next = JSON.parse(lines[1])
+  for (const fields of [{ sequence: 1 }, { session_id: 9 }, { observed_time_ns: 1 }, { source_time_ns: 1 }]) {
+    expect(() => parseTrace(JSON.stringify({ ...next, ...fields }), first)).toThrow(InvalidTrace)
+  }
+  const active = sessionReducer(initial, { type: "listen", job: 7 })
+  const ended = sessionReducer(active, { type: "end", job: 7 })
+  expect(sessionReducer(ended, { type: "append", rows: [first], job: 7, name: "late" })).toBe(ended)
+})
+
 test("the NSH bridge matches request IDs, rejects invalid replies and times out", async () => {
   const postMessage = vi.fn()
   window.nsh = { postMessage }
