@@ -2,7 +2,7 @@
 
 [简体中文](CORE.zh-CN.md) · [Engineering plan](PLAN.md) · [Glossary](../GLOSSARY.md)
 
-**v0.1 development contract.** `speech-runtime` exposes `HostAudioStream`, `Transcript`, `Scheduler`, `Ticket`, `models::ModelRegistry`, `asr`, `dictation`, `tts`, `duplex`, `responder` and `reply`. Current Rust consumers use ordered batches and callback sinks. The async event API below is a design target. [Build and verify](../README.md#run-the-m0-checks) · [Validation](VALIDATION.md)
+**v0.1 development contract.** `speech-runtime` exposes `HostAudioStream`, `Transcript`, `Scheduler`, `Ticket`, `models::ModelRegistry`, `asr`, `dictation`, `tts`, `duplex`, `responder` and `reply`. Rust callers use ordered batches and callback sinks. The optional `async-events` feature adds a bounded [ASR event reader](ASR.md#read-ordered-events-asynchronously). [Build and verify](../README.md#run-the-m0-checks) · [Validation](VALIDATION.md)
 
 ## Two ways to supply audio
 

@@ -8,9 +8,11 @@ publish.workspace = true
 
 [features]
 default = []
+async-events = ["dep:async-channel"]
 tinyasr = ["dep:libloading", "dep:libc", "dep:serde_json", "dep:sha2", "dep:toml", "speech-models/manifest"]
 
 [dependencies]
+async-channel = { version = "=2.5.0", optional = true }
 speech-core = { workspace = true, features = ["serde"] }
 speech-models.workspace = true
 serde.workspace = true

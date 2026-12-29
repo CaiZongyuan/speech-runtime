@@ -62,6 +62,14 @@ impl AsrSession {
         &self.transcript
     }
 
+    #[cfg(feature = "async-events")]
+    pub(crate) fn is_terminal(&self) -> bool {
+        matches!(
+            self.state,
+            State::Finished | State::Cancelled | State::Failed
+        )
+    }
+
     pub fn pause(&mut self) -> Result<(), AsrError> {
         self.require_active()?;
         self.state = State::Paused;

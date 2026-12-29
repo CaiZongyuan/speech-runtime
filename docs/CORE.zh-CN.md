@@ -2,7 +2,7 @@
 
 [English](CORE.md) · [工程计划](PLAN.zh-CN.md) · [术语表](../GLOSSARY.md)
 
-**v0.1 开发契约。** `speech-runtime` 提供 `HostAudioStream`、`Transcript`、`Scheduler`、`Ticket`、`models::ModelRegistry`、`asr`、`dictation`、`tts`、`duplex`、`responder` 和 `reply`。当前 Rust 调用方使用有序事件批次和回调，以下异步事件接口为设计目标。[构建与验证](../README.zh-CN.md#运行-m0-检查) · [验证证据](VALIDATION.md)
+**v0.1 开发契约。** `speech-runtime` 提供 `HostAudioStream`、`Transcript`、`Scheduler`、`Ticket`、`models::ModelRegistry`、`asr`、`dictation`、`tts`、`duplex`、`responder` 和 `reply`。Rust 调用方使用有序事件批次和回调。启用 `async-events` 后，还可以通过有界队列[异步读取识别事件](ASR.md#read-ordered-events-asynchronously)。[构建与验证](../README.zh-CN.md#运行-m0-检查) · [验证证据](VALIDATION.md)
 
 ## 两种音频接入方式
 
