@@ -81,7 +81,7 @@ On a Mac with Xcode and Swift 5.9 or newer, build the local XCFramework **before
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 cargo build --release --locked -p speech-ffi --target aarch64-apple-ios --target aarch64-apple-ios-sim
 mkdir -p bindings/ios/build/Headers
-cp bindings/ios/module.modulemap crates/speech-ffi/include/speech_pcm.h crates/speech-ffi/include/speech_scheduler.h bindings/ios/build/Headers/
+cp bindings/ios/include/module.modulemap crates/speech-ffi/include/speech_pcm.h crates/speech-ffi/include/speech_scheduler.h bindings/ios/build/Headers/
 xcodebuild -create-xcframework \
   -library "$PWD/target/aarch64-apple-ios/release/libspeech_ffi.a" -headers "$PWD/bindings/ios/build/Headers" \
   -library "$PWD/target/aarch64-apple-ios-sim/release/libspeech_ffi.a" -headers "$PWD/bindings/ios/build/Headers" \
