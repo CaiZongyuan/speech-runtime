@@ -271,7 +271,7 @@ impl Capture {
             });
             self.utterance.update(event);
         }
-        let (evidence, eou, text) = self.utterance.observation();
+        let (evidence, eou, text) = self.utterance.policy_observation(at_ms);
         {
             let mut state = control.lock().unwrap();
             if state.stopped() {
