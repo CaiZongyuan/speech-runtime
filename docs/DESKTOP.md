@@ -2,7 +2,7 @@
 
 [Desktop plan](PLAN.md#desktop-reference-app) · [SDK contract](CORE.md) · [Native Shell decision](adr/0002-native-shell-desktop-host.md)
 
-The optional [Windows desktop app](../apps/desktop/) opens on Realtime. Use the sidebar for Dictation, Live events and Settings. The NSH executable embeds the Rust SDK and the local React bundle. The [root SDK checks](../README.md#run-the-m0-checks) run independently.
+The optional [Windows desktop app](../apps/desktop/) opens on Realtime. Use the sidebar for Dictation, Model settings, Live events and Settings. The NSH executable embeds the Rust SDK and the local React bundle. The [root SDK checks](../README.md#run-the-m0-checks) run independently.
 
 ## Reproduce
 
@@ -60,11 +60,32 @@ Configure both engines above. The desktop host and `speech talk` share the [live
 | --- | --- |
 | Local echo (default) | Repeat the current turn through local synthesis, with scoped pronunciation hints. |
 | Fixed reply | Speak the supplied text after each committed turn. A longer sentence helps test interruption. |
+| Configured provider | Choose a provider and model from [Model settings](#model-settings). Each committed turn goes to the selected endpoint using its configured API. |
 | Streaming model | Send each committed turn's text to the specified OpenAI-compatible streaming chat completions URL and model. HTTPS or loopback HTTP is required. Each turn is independent. |
 
-For a server requiring authentication, set `SPEECH_HTTP_ENDPOINT` and `SPEECH_HTTP_API_KEY` in the native process environment before launch. The key is available only to the exact configured URL. The UI accepts an endpoint and model ID. Keep credentials out of both fields. The local modes perform inference on the device.
+For a manually entered server requiring authentication, set `SPEECH_HTTP_ENDPOINT` and `SPEECH_HTTP_API_KEY` in the native process environment before launch. The key is available only to the exact configured URL. The UI accepts an endpoint and model ID. Keep credentials out of both fields. The local modes perform inference on the device.
 
 The worker retains up to 24 recent messages with 8,192 UTF-8 bytes per message for display and 96 peaks per channel at 40 ms intervals. Clear the transcript after stopping or start a new session. The dictation draft stays independent. Reload clears the conversation. [Worker tests](../apps/desktop/native/src/live/realtime/tests.rs)
+
+## Model settings
+
+Open **Model settings** in the Windows sidebar. Select a provider under Claude Code, Codex or Pi. Search by model name or ID. If a provider has no model list, enter the ID directly. Check the destination and API protocol, then choose **Use in Realtime**. Press **Start conversation** to begin. Realtime also offers **Configured provider** in the response mode menu.
+
+Discovery runs on a native worker when the catalog first opens. Use **Refresh providers** after editing CLI configuration. The app reads user files and constructs clients locally. Starting a conversation permits the selected provider to receive each turn's text. Local gateways may forward requests upstream. The desktop host owns configuration parsing. The SDK handles streaming Chat Completions, Responses and Anthropic Messages. [HTTP adapter](../crates/speech-runtime/src/responder/http.rs)
+
+| Source | Default location and directory override | Supported configuration |
+| --- | --- | --- |
+| Claude Code | `~/.claude/settings.json`, `CLAUDE_CONFIG_DIR` | Anthropic URL and key or bearer token, active model, family aliases, `availableModels` and `modelPicker.options`. The context suffix `[1m]` is removed from request IDs. |
+| Codex | `~/.codex/config.toml`, `CODEX_HOME` | `model_providers`, profiles, `wire_api`, `env_key`, provider headers, bearer token, built-in OpenAI API key, `model_catalog_json` or `models_cache.json`. Relative catalogs resolve inside the Codex directory. |
+| Pi | `~/.pi/agent/`, `PI_CODING_AGENT_DIR` | `models.json`, defaults from `settings.json`, API key entries in `auth.json`, model-specific API and same-origin route overrides. |
+
+The UI receives provider and model metadata, protocol, origin and configuration status. Keys and custom headers stay in Rust. A configured request uses the selected source and ID to look up its destination. HTTP is limited to loopback, and redirects are disabled. API key references can use `$NAME` or `${NAME}`. CLI credential commands and interactive sign-in sessions require separate API credentials. An unavailable provider stays visible with a diagnostic. A malformed file yields a per-source warning.
+
+Each file is limited to 8 MiB. Discovery retains up to 64 providers with 1,024 models each. The app remembers the last applied provider and model IDs. A fresh launch defaults to offline echo. To verify the local catalog without sending requests, run this opt-in check in `apps/desktop/native`. It prints counts and configuration readiness.
+
+```sh
+cargo test --locked --features speech --lib installed_provider_inventory -- --ignored --nocapture
+```
 
 ## Try native speech
 
@@ -81,7 +102,7 @@ In **Settings**, paste a [dictionary](../crates/speech-dictation/src/dictionary.
 {"entries":[{"preferred":"Rust","aliases":["rust"],"asr_hints":["Rust"],"project":"sdk"},{"preferred":"PyTorch","aliases":["pytorch"],"pronunciation":"pie torch"}]}
 ```
 
-Preview `嗯，不要把 rust 的 timeout 改成 50 ms` to see `不要把 Rust 的 timeout 改成 50 ms`. The recognition session takes up to 32 unique explicit hints. The synthesis worker applies pronunciation hints to its own copy. Dictionary input is limited to 256 KiB and cleanup and speech input to 64 KiB each, including expansions. Only interface language, recognition language and replay pace persist. Text, terms, devices and events are session-local.
+Preview `嗯，不要把 rust 的 timeout 改成 50 ms` to see `不要把 Rust 的 timeout 改成 50 ms`. The recognition session takes up to 32 unique explicit hints. The synthesis worker applies pronunciation hints to its own copy. Dictionary input is limited to 256 KiB and cleanup and speech input to 64 KiB each, including expansions. Language preferences, replay pace and the last applied provider and model IDs persist. Text, terms, devices and events are session-local.
 
 ## Optional Windows push-to-talk
 
@@ -132,9 +153,9 @@ For a waveform include a normalized `level` or a chronological `levels` array of
 
 ## Native boundary and checks
 
-[NSH 152dd309](https://github.com/longbridge/nsh/tree/152dd3098499afd415371adbff4e603ac2efea47) registers `app-assets://app/` on the first WebView. The [resource handler](../apps/desktop/native/src/shell.rs) serves the embedded entry point for `/realtime`, `/`, `/developer/events` and `/settings` plus one JavaScript bundle, CSS and font. Rebuild the binary after UI changes. The [bridge](../apps/desktop/native/src/lib.rs) accepts version 1 JSON messages with a numeric request ID. Each `sample` or `verify` request owns its scheduler. The UI paces replay locally, ignores unrelated IDs and expires a request after eight seconds.
+[NSH 152dd309](https://github.com/longbridge/nsh/tree/152dd3098499afd415371adbff4e603ac2efea47) registers `app-assets://app/` on the first WebView. The [resource handler](../apps/desktop/native/src/shell.rs) serves the embedded entry point for `/realtime`, `/`, `/models`, `/developer/events` and `/settings` plus one JavaScript bundle, CSS and font. Rebuild the binary after UI changes. The [bridge](../apps/desktop/native/src/lib.rs) accepts version 1 JSON messages with a numeric request ID. Each `sample` or `verify` request owns its scheduler. The UI paces replay locally, ignores unrelated IDs and expires a request after eight seconds.
 
-The [native command handler](../apps/desktop/native/src/live.rs) admits one device enumeration, dictation, playback, shortcut or duplex job at a time. A `native` command carries a typed `action`. The starting request ID scopes subsequent `poll`, `stop` and `cancel` actions. The UI requests one batch at a time with a 60 ms interval. Device IDs, library and model paths, voice metadata and PCM stay in Rust. The WebView receives device names and direction flags, JSONL or conversation snapshots, peaks, frame counts and fixed error codes. A separate `clean` action returns preview text.
+The [native command handler](../apps/desktop/native/src/live.rs) admits one provider discovery, device enumeration, dictation, playback, shortcut or duplex job at a time. A `native` command carries a typed `action`. The starting request ID scopes subsequent `poll`, `stop` and `cancel` actions. The UI requests one batch at a time with a 60 ms interval. Device IDs, library and model paths, voice metadata and PCM stay in Rust. The WebView receives device names and direction flags, JSONL or conversation snapshots, peaks, frame counts and fixed error codes. A separate `clean` action returns preview text.
 
 The worker meters four 10 ms blocks per peak and retains the most recent 96. Dictation limits pending JSONL to 256 KiB and each session to the viewer’s file limits and one hour of audio. Trace pressure, capture loss or a device fault ends the session and reports the failure. Start a new session to retry. Live peaks are transient. Replay uses recorded trace levels only.
 

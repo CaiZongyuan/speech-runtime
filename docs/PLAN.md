@@ -415,7 +415,7 @@ Use the NSH message bridge for validated commands and versioned events. The UI r
 | Playground | Dictation, Clean preview, protected edits, review, submission and draft playback. [Realtime](DESKTOP.md#realtime) uses the shared M2 worker for local echo, fixed or streamed replies. | Physical interruption, echo and output latency measurements |
 | Library | Models and Dictionary for dictation | Voices for synthesis |
 | Developer | Live Events and Audio Inspector as trace and device data become available | Benchmarks and Replay using the same artifacts as the CLI |
-| Settings | Audio Devices | Shortcuts for system dictation and Providers for optional integrations |
+| Settings | Audio devices, opt-in shortcuts and [Claude Code, Codex and Pi model configuration](DESKTOP.md#model-settings) | Live service and hardware validation |
 
 The editor demonstrates provisional and stable ranges, raw and cleaned text, pause, resume, undo/redo and manual submission. Users can explicitly add corrections to the dictionary. Project terms, Markdown and code identifiers are possible later import sources.
 

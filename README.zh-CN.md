@@ -40,6 +40,8 @@ target/release/speech cascade --file sample.wav --reply "已收到。" --output 
 
 ## 嵌入 SDK
 
+在 Windows 桌面端打开「模型配置」，选择本机 Claude Code、Codex 或 Pi 的服务商和模型，点「用于实时对话」。模型列表从本机读取，凭据由原生宿主管理。[配置说明](docs/DESKTOP.md#model-settings)
+
 - [Rust 异步识别](docs/ASR.md#read-ordered-events-asynchronously) · [Android JNI](docs/ANDROID.md) · [iOS Swift](docs/IOS.md)
 - [移动端 PCM 生命周期](docs/MOBILE.md) · [C 流式识别](docs/ASR-FFI.md) · [C 调度接口](crates/speech-ffi/README.md)
 - [浏览器 Worker 与 Node.js](docs/WEB.md) · [Python](bindings/python/README.md) · [NSH 开发宿主](docs/DESKTOP.md)

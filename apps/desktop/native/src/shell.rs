@@ -31,7 +31,7 @@ fn index() -> &'static [u8] {
 fn resource(url: &str) -> Option<(&'static str, &'static [u8])> {
     let path = url.strip_prefix(ORIGIN)?.split(['?', '#']).next()?;
     match path {
-        "" | "index.html" | "realtime" | "developer/events" | "settings" => {
+        "" | "index.html" | "realtime" | "models" | "developer/events" | "settings" => {
             Some(("text/html", index()))
         }
         "app.js" => Some(("text/javascript", include_bytes!("../../dist/app.js"))),
@@ -150,6 +150,7 @@ mod tests {
             cfg!(feature = "push-to-talk")
         );
         for route in [
+            "models",
             "realtime",
             "realtime?from=reload",
             "developer/events?from=reload#event",

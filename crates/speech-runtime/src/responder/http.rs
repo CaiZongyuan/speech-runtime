@@ -3,35 +3,119 @@ use crate::Ticket;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
+use ureq::http::{HeaderMap, HeaderName, HeaderValue, Uri};
 
-/// Explicit opt-in, text-only OpenAI-compatible streaming endpoint. No tools or system actions.
+/// Request body and server-sent event format for a text-only endpoint.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HttpProtocol {
+    ChatCompletions,
+    Responses,
+    AnthropicMessages,
+}
+
+impl HttpProtocol {
+    fn request(self, model: &str, input: &str) -> Value {
+        match self {
+            Self::ChatCompletions => json!({
+                "model": model,
+                "stream": true,
+                "messages": [{"role": "user", "content": input}],
+            }),
+            Self::Responses => json!({
+                "model": model,
+                "stream": true,
+                "store": false,
+                "instructions": "Reply in plain text.",
+                "input": [{"role": "user", "content": [{"type": "input_text", "text": input}]}],
+            }),
+            Self::AnthropicMessages => json!({
+                "model": model,
+                "stream": true,
+                "max_tokens": 1024,
+                "messages": [{"role": "user", "content": input}],
+            }),
+        }
+    }
+}
+
+/// One streaming request per committed turn, with no tools or system actions.
 pub struct HttpResponder {
-    endpoint: ureq::http::Uri,
+    endpoint: Uri,
     model: String,
-    key: Option<String>,
+    protocol: HttpProtocol,
+    headers: HeaderMap,
     agent: ureq::Agent,
 }
 
 impl HttpResponder {
+    /// Use Chat Completions with an optional bearer token.
     pub fn new(
         endpoint: &str,
         model: &str,
         key: Option<String>,
         timeout: Duration,
     ) -> Result<Self, ResponseError> {
+        let mut headers = Vec::new();
+        if let Some(key) = key {
+            headers.push(("Authorization".into(), format!("Bearer {key}")));
+        }
+        Self::configured(
+            endpoint,
+            model,
+            HttpProtocol::ChatCompletions,
+            headers,
+            timeout,
+        )
+    }
+
+    /// Post to a fixed HTTPS or loopback HTTP URL with redirects disabled.
+    /// Supply each provider header once, including any authorization scheme.
+    /// The client sets the host, framing, JSON content type and SSE accept header.
+    /// Anthropic Messages defaults to `anthropic-version: 2023-06-01` and caps replies at 1024 tokens.
+    ///
+    /// ```
+    /// use speech_runtime::responder::{HttpProtocol, HttpResponder};
+    /// use std::time::Duration;
+    ///
+    /// let responder = HttpResponder::configured(
+    ///     "http://127.0.0.1:8080/v1/responses",
+    ///     "local-model",
+    ///     HttpProtocol::Responses,
+    ///     vec![("Authorization".into(), "Bearer example".into())],
+    ///     Duration::from_secs(30),
+    /// ).unwrap();
+    /// ```
+    pub fn configured(
+        endpoint: &str,
+        model: &str,
+        protocol: HttpProtocol,
+        headers: Vec<(String, String)>,
+        timeout: Duration,
+    ) -> Result<Self, ResponseError> {
+        if endpoint.contains('#') || model.trim().is_empty() || timeout.is_zero() {
+            return Err(ResponseError::InvalidStream);
+        }
         let endpoint = endpoint
-            .parse::<ureq::http::Uri>()
+            .parse::<Uri>()
             .map_err(|_| ResponseError::InvalidStream)?;
-        let local = matches!(endpoint.host(), Some("127.0.0.1" | "localhost" | "[::1]"));
-        if model.trim().is_empty()
-            || timeout.is_zero()
-            || endpoint.host().is_none()
+        let authority = endpoint.authority().ok_or(ResponseError::InvalidStream)?;
+        let local = matches!(authority.host(), "127.0.0.1" | "localhost" | "[::1]");
+        if authority.host().is_empty()
+            || authority.as_str().contains('@')
+            || (authority.as_str() != authority.host() && authority.port_u16().is_none())
             || !matches!(
                 (endpoint.scheme_str(), local),
                 (Some("https"), _) | (Some("http"), true)
             )
         {
             return Err(ResponseError::InvalidStream);
+        }
+        let mut headers = provider_headers(headers)?;
+        if protocol == HttpProtocol::AnthropicMessages {
+            headers
+                .try_entry("anthropic-version")
+                .map_err(|_| ResponseError::InvalidStream)?
+                .or_insert(HeaderValue::from_static("2023-06-01"));
         }
         let mut config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
@@ -45,10 +129,55 @@ impl HttpResponder {
         Ok(Self {
             endpoint,
             model: model.to_owned(),
-            key,
+            protocol,
+            headers,
             agent,
         })
     }
+}
+
+fn provider_headers(headers: Vec<(String, String)>) -> Result<HeaderMap, ResponseError> {
+    let mut checked = HeaderMap::new();
+    for (name, value) in headers {
+        let name =
+            HeaderName::from_bytes(name.as_bytes()).map_err(|_| ResponseError::InvalidStream)?;
+        // The client owns routing, framing and content negotiation.
+        if matches!(
+            name.as_str(),
+            "host"
+                | "forwarded"
+                | "x-http-method-override"
+                | "x-method-override"
+                | "x-http-method"
+                | "connection"
+                | "keep-alive"
+                | "upgrade"
+                | "expect"
+                | "te"
+                | "trailer"
+                | "transfer-encoding"
+                | "content-length"
+                | "content-type"
+                | "content-encoding"
+                | "accept"
+                | "accept-encoding"
+        ) || name.as_str().starts_with("proxy-")
+            || name.as_str().starts_with("x-forwarded-")
+            || value.trim().is_empty()
+        {
+            return Err(ResponseError::InvalidStream);
+        }
+        let mut value = HeaderValue::from_str(&value).map_err(|_| ResponseError::InvalidStream)?;
+        value.set_sensitive(true);
+        if checked
+            .try_insert(name, value)
+            .map_err(|_| ResponseError::InvalidStream)?
+            .is_some()
+        {
+            return Err(ResponseError::InvalidStream);
+        }
+    }
+    Ok(checked)
 }
 
 impl Responder for HttpResponder {
@@ -65,62 +194,130 @@ impl Responder for HttpResponder {
             .agent
             .post(self.endpoint.clone())
             .header("Accept", "text/event-stream");
-        if let Some(key) = &self.key {
-            req = req.header("Authorization", format!("Bearer {key}"));
+        for (name, value) in &self.headers {
+            req = req.header(name, value);
         }
-        let response = req.send_json(json!({"model": self.model, "stream":true, "messages":[{"role":"user","content":input}]}))
-            .map_err(|error| ResponseError::Transport(error.to_string()))?;
+        let response = req.send_json(self.protocol.request(&self.model, input));
+        if ticket.is_cancelled() {
+            return Err(ResponseError::Cancelled);
+        }
+        // Raw transport errors can contain provider-controlled or private data.
+        let response = response.map_err(|error| {
+            ResponseError::Transport(match error {
+                ureq::Error::StatusCode(code) => format!("http status: {code}"),
+                ureq::Error::Timeout(_) => "request timed out".into(),
+                _ => "request failed".into(),
+            })
+        })?;
         if !response.status().is_success() {
             return Err(ResponseError::InvalidStream);
         }
         consume_events(
             BufReader::new(response.into_body().into_reader()),
+            self.protocol,
             ticket,
             emit,
         )
     }
 }
 
+// Providers may report a failure in the SSE event name or the JSON type.
+fn error_event(kind: &str) -> bool {
+    matches!(
+        kind,
+        "error"
+            | "response.error"
+            | "response.failed"
+            | "response.incomplete"
+            | "response.cancelled"
+    )
+}
+
 fn consume_events(
     mut reader: impl BufRead,
+    protocol: HttpProtocol,
     ticket: &Ticket,
     emit: &mut Emit<'_>,
 ) -> Result<(), ResponseError> {
+    use HttpProtocol::*;
     const MAX_LINE: u64 = 64 * 1024;
     let mut line = String::new();
+    let mut event = String::new();
     loop {
         if ticket.is_cancelled() {
             return Err(ResponseError::Cancelled);
         }
         line.clear();
-        let count = reader
-            .by_ref()
-            .take(MAX_LINE + 1)
-            .read_line(&mut line)
-            .map_err(|e| ResponseError::Transport(e.to_string()))?;
+        let count = reader.by_ref().take(MAX_LINE + 1).read_line(&mut line);
+        if ticket.is_cancelled() {
+            return Err(ResponseError::Cancelled);
+        }
+        let count = count
+            .map_err(|e| ResponseError::Transport(format!("stream read failed ({})", e.kind())))?;
         if count == 0 || count as u64 > MAX_LINE {
             return Err(ResponseError::InvalidStream);
+        }
+        if line.trim_end().is_empty() {
+            event.clear();
+            continue;
+        }
+        if let Some(name) = line.strip_prefix("event:") {
+            if error_event(name.trim()) {
+                return Err(ResponseError::InvalidStream);
+            }
+            event.clear();
+            event.push_str(name.trim());
+            continue;
         }
         let Some(data) = line.strip_prefix("data:").map(str::trim) else {
             continue;
         };
-        if ticket.is_cancelled() {
-            return Err(ResponseError::Cancelled);
-        }
-        if data == "[DONE]" {
+        if protocol == ChatCompletions && data == "[DONE]" {
             return Ok(());
         }
         let body: Value = serde_json::from_str(data).map_err(|_| ResponseError::InvalidStream)?;
-        if body.get("error").is_some() {
+        let kind = body["type"].as_str().unwrap_or(&event);
+        if !body.is_object() || !body["error"].is_null() || error_event(kind) {
             return Err(ResponseError::InvalidStream);
         }
-        if let Some(delta) = body
-            .pointer("/choices/0/delta/content")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
+        let delta = match (protocol, kind) {
+            (ChatCompletions, _) => body["choices"][0]["delta"]["content"].as_str(),
+            (Responses, "response.output_text.delta") => {
+                Some(body["delta"].as_str().ok_or(ResponseError::InvalidStream)?)
+            }
+            (Responses, "response.completed") => {
+                let response = &body["response"];
+                if !response["error"].is_null()
+                    || response
+                        .get("status")
+                        .is_some_and(|status| status != "completed")
+                {
+                    return Err(ResponseError::InvalidStream);
+                }
+                return Ok(());
+            }
+            (AnthropicMessages, "content_block_start")
+                if body["content_block"]["type"] == "text" =>
+            {
+                body["content_block"]["text"].as_str()
+            }
+            (AnthropicMessages, "content_block_delta") if body["delta"]["type"] == "text_delta" => {
+                Some(
+                    body["delta"]["text"]
+                        .as_str()
+                        .ok_or(ResponseError::InvalidStream)?,
+                )
+            }
+            (AnthropicMessages, "message_stop") => return Ok(()),
+            _ => None,
+        };
+        if let Some(delta) = delta.filter(|s| !s.is_empty()) {
+            if ticket.is_cancelled() {
+                return Err(ResponseError::Cancelled);
+            }
             emit(delta)?;
         }
+        event.clear();
     }
 }
 
@@ -128,32 +325,312 @@ fn consume_events(
 mod tests {
     use super::*;
     use crate::{Policy, Scheduler, SessionId};
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::thread::{self, JoinHandle};
 
-    #[test]
-    fn streams_text_and_observes_midstream_cancellation() {
+    const TIMEOUT: Duration = Duration::from_secs(5);
+    const CHAT: &str =
+        ": ping\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\r\n\ndata: [DONE]\n";
+    const RESPONSES: &str = r#"event: response.output_text.delta
+data: {"type":"response.output_text.delta","delta":"Hello"}
+
+data: {"type":"response.function_call_arguments.delta","delta":"ignored"}
+
+data: {"type":"response.output_text.delta","delta":" there"}
+
+data: {"type":"response.output_text.done","text":"Hello there"}
+
+data: {"type":"response.completed","response":{"status":"completed","error":null}}
+
+"#;
+    const MESSAGES: &str = r#"event: content_block_start
+data: {"type":"content_block_start","content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"你"}}
+
+data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"ignored"}}
+
+data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"ignored"}}
+
+event: content_block_delta
+data: {"delta":{"type":"text_delta","text":"好"}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+"#;
+
+    fn fixture(
+        status: &'static str,
+        sse: &'static str,
+    ) -> (String, JoinHandle<(HeaderMap, Value)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!(
+            "http://{}/fixed/path?test=1",
+            listener.local_addr().unwrap()
+        );
+        let request = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut lines = reader.by_ref().lines();
+            assert_eq!(
+                lines.next().unwrap().unwrap(),
+                "POST /fixed/path?test=1 HTTP/1.1"
+            );
+            let mut headers = HeaderMap::new();
+            for line in lines {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                let (name, value) = line.split_once(':').unwrap();
+                let name = HeaderName::from_bytes(name.as_bytes()).unwrap();
+                assert!(
+                    headers
+                        .insert(name, value.trim().parse().unwrap())
+                        .is_none()
+                );
+            }
+            assert_eq!(headers["accept"], "text/event-stream");
+            assert!(
+                headers["content-type"]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("application/json")
+            );
+            let size = headers["content-length"].to_str().unwrap().parse().unwrap();
+            let body = serde_json::from_reader(reader.take(size)).unwrap();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{sse}",
+                sse.len()
+            );
+            socket.write_all(response.as_bytes()).unwrap();
+            (headers, body)
+        });
+        (endpoint, request)
+    }
+
+    fn active_turn() -> (Scheduler, Ticket) {
         let mut scheduler = Scheduler::new(1, 0, 1).unwrap();
         let ticket = scheduler
             .submit(SessionId(1), Policy::Queue)
             .unwrap()
             .ticket;
-        let sse = ": ping\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\r\n\ndata: [DONE]\n";
-        let mut result = String::new();
-        consume_events(sse.as_bytes(), &ticket, &mut |s| {
-            result.push_str(s);
+        (scheduler, ticket)
+    }
+
+    fn reply(mut client: HttpResponder) -> Result<Vec<String>, ResponseError> {
+        let (_scheduler, ticket) = active_turn();
+        let mut deltas = Vec::new();
+        client.stream(&ticket, "问候", &mut |text| {
+            deltas.push(text.to_owned());
             Ok(())
-        })
-        .unwrap();
-        assert_eq!(result, "你好");
+        })?;
+        Ok(deltas)
+    }
+
+    #[test]
+    fn new_streams_chat_completions_with_bearer_auth() {
+        let (endpoint, request) = fixture("200 OK", CHAT);
+        let client =
+            HttpResponder::new(&endpoint, "chat", Some("test-key".into()), TIMEOUT).unwrap();
+        assert_eq!(reply(client).unwrap(), ["你好"]);
+        let (headers, body) = request.join().unwrap();
+        assert_eq!(headers["authorization"], "Bearer test-key");
         assert_eq!(
-            consume_events(&b"data: {}\n"[..], &ticket, &mut |_| Ok(())),
-            Err(ResponseError::InvalidStream)
+            body,
+            json!({
+                "model":"chat", "stream":true, "messages":[{"role":"user", "content":"问候"}]
+            })
         );
+    }
+
+    #[test]
+    fn responses_streams_only_output_text_and_disables_storage() {
+        let (endpoint, request) = fixture("200 OK", RESPONSES);
+        let client = HttpResponder::configured(
+            &endpoint,
+            "responses",
+            HttpProtocol::Responses,
+            vec![
+                ("Authorization".into(), "Bearer test-key".into()),
+                (
+                    "x-openai-actor-authorization".into(),
+                    "Bearer test-actor".into(),
+                ),
+            ],
+            TIMEOUT,
+        )
+        .unwrap();
+        assert_eq!(reply(client).unwrap(), ["Hello", " there"]);
+        let (headers, body) = request.join().unwrap();
+        assert_eq!(headers["authorization"], "Bearer test-key");
+        assert_eq!(headers["x-openai-actor-authorization"], "Bearer test-actor");
         assert_eq!(
-            consume_events(sse.as_bytes(), &ticket, &mut |_| {
+            body,
+            json!({
+                "model":"responses", "stream":true, "store":false,
+                "instructions":"Reply in plain text.",
+                "input":[{"role":"user","content":[{"type":"input_text","text":"问候"}]}]
+            })
+        );
+    }
+
+    #[test]
+    fn messages_streams_only_text_with_version_and_api_key() {
+        let (endpoint, request) = fixture("200 OK", MESSAGES);
+        let client = HttpResponder::configured(
+            &endpoint,
+            "messages",
+            HttpProtocol::AnthropicMessages,
+            vec![("x-api-key".into(), "test-key".into())],
+            TIMEOUT,
+        )
+        .unwrap();
+        assert_eq!(reply(client).unwrap(), ["你", "好"]);
+        let (headers, body) = request.join().unwrap();
+        assert_eq!(headers["x-api-key"], "test-key");
+        assert!(!headers.contains_key("authorization"));
+        assert_eq!(headers["anthropic-version"], "2023-06-01");
+        assert_eq!(
+            body,
+            json!({
+                "model":"messages", "stream":true, "max_tokens":1024,
+                "messages":[{"role":"user", "content":"问候"}]
+            })
+        );
+    }
+
+    #[test]
+    fn midstream_cancellation_stops_before_any_later_delta_or_success() {
+        for (protocol, stream) in [
+            (HttpProtocol::ChatCompletions, CHAT),
+            (HttpProtocol::Responses, RESPONSES),
+            (HttpProtocol::AnthropicMessages, MESSAGES),
+        ] {
+            let (endpoint, request) = fixture("200 OK", stream);
+            let mut client =
+                HttpResponder::configured(&endpoint, "test", protocol, vec![], TIMEOUT).unwrap();
+            let (mut scheduler, ticket) = active_turn();
+            let mut count = 0;
+            let result = client.stream(&ticket, "input", &mut |_| {
+                count += 1;
                 scheduler.cancel(ticket.id());
                 Ok(())
-            }),
-            Err(ResponseError::Cancelled)
+            });
+            assert_eq!(result, Err(ResponseError::Cancelled));
+            assert_eq!(count, 1);
+            request.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_provider_errors_incomplete_streams_and_wrong_terminals() {
+        use HttpProtocol::*;
+        let (_scheduler, ticket) = active_turn();
+        for (protocol, sse) in [
+            (ChatCompletions, "data: {}\n"),
+            (ChatCompletions, "data: {\"error\":{}}\n\ndata: [DONE]\n"),
+            (Responses, "data: [DONE]\n"),
+            (
+                Responses,
+                "data: {\"type\":\"response.failed\"}\n\ndata: {\"type\":\"response.completed\"}\n",
+            ),
+            (
+                Responses,
+                "data: {\"type\":\"response.incomplete\"}\n\ndata: {\"type\":\"response.completed\"}\n",
+            ),
+            (
+                Responses,
+                "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"failed\"}}\n",
+            ),
+            (AnthropicMessages, "data: [DONE]\n"),
+            (
+                AnthropicMessages,
+                "event: error\ndata: {}\n\ndata: {\"type\":\"message_stop\"}\n",
+            ),
+            (
+                AnthropicMessages,
+                "data: {\"type\":\"error\"}\n\ndata: {\"type\":\"message_stop\"}\n",
+            ),
+        ] {
+            assert_eq!(
+                consume_events(sse.as_bytes(), protocol, &ticket, &mut |_| panic!()),
+                Err(ResponseError::InvalidStream)
+            );
+        }
+        assert_eq!(
+            consume_events(CHAT.as_bytes(), ChatCompletions, &ticket, &mut |_| Err(
+                ResponseError::Backpressure
+            )),
+            Err(ResponseError::Backpressure)
+        );
+    }
+
+    #[test]
+    fn provider_credentials_and_error_details_are_redacted() {
+        for (status, body) in [
+            ("401 private-key", "private-key"),
+            (
+                "200 OK",
+                "data: {\"error\":{\"message\":\"private-key\"}}\n",
+            ),
+            ("307 Redirect\r\nLocation: /private-key", CHAT),
+        ] {
+            let (endpoint, request) = fixture(status, body);
+            let client = HttpResponder::configured(
+                &endpoint,
+                "test",
+                HttpProtocol::ChatCompletions,
+                vec![("x-api-key".into(), "private-key".into())],
+                TIMEOUT,
+            )
+            .unwrap();
+            assert_eq!(client.agent.config().max_redirects(), 0);
+            assert!(!format!("{:?}", client.headers).contains("private-key"));
+            let error = reply(client).unwrap_err();
+            assert!(!format!("{error} {error:?}").contains("private-key"));
+            request.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn invalid_duplicate_and_transport_headers_fail_during_setup() {
+        for name in [
+            "bad name",
+            "",
+            "Host",
+            "X-Forwarded-Host",
+            "Proxy-Authorization",
+            "Connection",
+            "Content-Type",
+            "Content-Length",
+            "Transfer-Encoding",
+            "TE",
+            "Upgrade",
+            "Accept",
+        ] {
+            assert!(
+                provider_headers(vec![(name.into(), "test".into())]).is_err(),
+                "{name}"
+            );
+        }
+        for value in ["", "  ", "private-key\r\nHost: elsewhere", "private-key\0"] {
+            assert_eq!(
+                provider_headers(vec![("x-api-key".into(), value.into())]),
+                Err(ResponseError::InvalidStream)
+            );
+        }
+        assert!(
+            provider_headers(vec![
+                ("X-Api-Key".into(), "first".into()),
+                ("x-api-key".into(), "second".into()),
+            ])
+            .is_err()
         );
     }
 
@@ -169,8 +646,13 @@ mod tests {
             .unwrap();
             assert!(client.agent.config().proxy().is_none());
         }
-        assert!(
-            HttpResponder::new("http://example.org", "test", None, Duration::from_secs(2)).is_err()
-        );
+        for endpoint in [
+            "http://example.org",
+            "https://user:pass@example.org",
+            "http://localhost:bad",
+            "https://example.org/#fragment",
+        ] {
+            assert!(HttpResponder::new(endpoint, "test", None, TIMEOUT).is_err());
+        }
     }
 }

@@ -2,6 +2,19 @@ export const languages = { en: "English", "zh-Hans": "简体中文", "zh-Hant": 
 export type Locale = keyof typeof languages
 
 const en = {
+  models: {
+    title: "Model settings", mode: "Configured provider", provider: "Provider", model: "Model",
+    intro: "Choose a model from your local Claude Code, Codex or Pi configuration.",
+    refresh: "Refresh providers", loading: "Reading local configuration…", empty: "No local providers found.",
+    desktop: "Open the desktop app to read local providers.", unavailable: "Could not read", busy: "Finish the current audio task before refreshing providers.",
+    search: "Search model names or IDs", show: "Show models", none: "No matching models", manual: "Enter the model ID for this provider.",
+    use: "Use in Realtime", default: "Default", protocolLabel: "API protocol", host: "Destination", custom: "Manual ID",
+    credentials: "An API key is missing or the configuration requires a CLI login or helper.",
+    protocol: "This API protocol or model override is unavailable for voice replies.",
+    endpoint: "Check the provider’s base URL. Use HTTPS or loopback HTTP.",
+    private: "Credentials stay in the native app. Refresh after editing your CLI settings.",
+    send: "On start, each turn’s text goes to the selected provider.",
+  },
   live: {
     title: "Realtime", config: "Session", history: "Transcript", mode: "Response mode",
     echo: "Local echo", fixed: "Fixed reply", http: "Streaming model",
@@ -62,6 +75,7 @@ const en = {
   project: "Active project",
   termsHint: "Global entries and matching project entries apply to cleanup, recognition hints and pronunciation. Leave blank for global entries only.",
   faults: {
+    provider: "Refresh providers and choose an available model.",
     realtime: "Conversation stopped. Check the audio devices and start again.",
     responder: "Could not get a reply. Check your endpoint, model and connection.",
     shortcut: "Shortcut or overlay unavailable. Check for shortcut conflicts and try again.",
@@ -138,7 +152,7 @@ const en = {
   noLevel: "No level data",
   language: "Interface language",
   privacy: "Session privacy",
-  privacyHint: "Only interface language, recognition language and replay pace are saved. Reloading clears text, events and dictionary settings.",
+  privacyHint: "Language preferences, replay pace and your last provider and model IDs are saved. Reloading clears text, events and dictionary settings.",
   invalid: "Invalid trace. Choose a UTF-8 JSONL file up to 2 MiB.",
   line: "Check line",
   bridge: "The desktop SDK could not complete the request.",
@@ -150,6 +164,19 @@ export type Labels = typeof en
 export const labels: Record<Locale, Labels> = {
   en,
   "zh-Hans": {
+    models: {
+      title: "模型配置", mode: "本机配置", provider: "服务商", model: "模型",
+      intro: "从本机 Claude Code、Codex 和 Pi 的配置中选择语音对话模型。",
+      refresh: "刷新配置", loading: "正在读取本机配置…", empty: "未找到本机服务商配置。",
+      desktop: "请打开桌面端读取本机配置。", unavailable: "读取失败", busy: "请先结束当前音频任务，再刷新配置。",
+      search: "搜索模型名称或 ID", show: "展开模型列表", none: "没有匹配的模型", manual: "此服务商没有模型列表，请输入模型 ID。",
+      use: "用于实时对话", default: "默认", protocolLabel: "接口协议", host: "请求地址", custom: "手动输入",
+      credentials: "缺少可用的 API 密钥，或该配置依赖命令行登录或外部命令。",
+      protocol: "当前语音对话暂不支持此协议或该模型的独立配置。",
+      endpoint: "请检查服务商地址，使用 HTTPS 或本机回环 HTTP 地址。",
+      private: "密钥仅由本机原生程序读取。修改命令行工具的配置后，点击刷新即可重新载入。",
+      send: "开始对话后，每轮识别出的文字将发送给所选服务商。",
+    },
     live: {
       title: "实时对话", config: "会话设置", history: "对话记录", mode: "回复方式",
       echo: "本地复述", fixed: "固定回复", http: "流式模型",
@@ -210,6 +237,7 @@ export const labels: Record<Locale, Labels> = {
     project: "当前项目",
     termsHint: "全局词条和当前项目的词条用于文本整理、识别热词和发音。留空仅使用全局词条。",
     faults: {
+      provider: "请刷新本机配置并选择可用模型。",
       realtime: "对话已停止，请检查音频设备后重试。",
       responder: "获取回复失败，请检查接口地址、模型和网络连接。",
       shortcut: "快捷键或悬浮窗不可用。请检查快捷键冲突后重试。",
@@ -286,7 +314,7 @@ export const labels: Record<Locale, Labels> = {
     noLevel: "没有电平数据",
     language: "界面语言",
     privacy: "会话隐私",
-    privacyHint: "仅保存界面语言、识别语言和回放速度。刷新时会清除文本、事件和词典设置。",
+    privacyHint: "保存语言偏好、回放速度和上次使用的服务商与模型 ID。刷新时会清除文本、事件和词典设置。",
     invalid: "跟踪文件无效。请选择不超过 2 MiB 的 UTF-8 JSONL 文件。",
     line: "请检查行号",
     bridge: "桌面 SDK 无法完成请求。",
@@ -295,6 +323,19 @@ export const labels: Record<Locale, Labels> = {
     missing: "偏好设置仅在本次会话生效。",
   },
   "zh-Hant": {
+    models: {
+      title: "模型設定", mode: "本機設定", provider: "服務商", model: "模型",
+      intro: "從本機 Claude Code、Codex 和 Pi 的設定中選擇語音對話模型。",
+      refresh: "重新整理設定", loading: "正在讀取本機設定…", empty: "找不到本機服務商設定。",
+      desktop: "請開啟桌面應用程式以讀取本機設定。", unavailable: "讀取失敗", busy: "請先結束目前的音訊工作，再重新整理設定。",
+      search: "搜尋模型名稱或 ID", show: "展開模型清單", none: "沒有符合的模型", manual: "此服務商沒有模型清單，請輸入模型 ID。",
+      use: "用於即時對話", default: "預設", protocolLabel: "介面協定", host: "請求位址", custom: "手動輸入",
+      credentials: "缺少可用的 API 金鑰，或該設定需要命令列登入或外部指令。",
+      protocol: "目前的語音對話尚未支援此協定或該模型的獨立設定。",
+      endpoint: "請檢查服務商位址，使用 HTTPS 或本機迴路 HTTP 位址。",
+      private: "金鑰僅由本機原生應用程式讀取。修改命令列工具的設定後，請重新整理以載入變更。",
+      send: "開始對話後，每輪辨識出的文字將傳送給所選服務商。",
+    },
     live: {
       title: "即時對話", config: "工作階段設定", history: "對話紀錄", mode: "回覆方式",
       echo: "本機複述", fixed: "固定回覆", http: "串流模型",
@@ -355,6 +396,7 @@ export const labels: Record<Locale, Labels> = {
     project: "目前專案",
     termsHint: "全域詞條和目前專案的詞條用於文字整理、辨識熱詞和發音。留空僅使用全域詞條。",
     faults: {
+      provider: "請重新整理本機設定並選擇可用模型。",
       realtime: "對話已停止，請檢查音訊裝置後重試。",
       responder: "取得回覆失敗，請檢查端點網址、模型和網路連線。",
       shortcut: "快速鍵或浮動視窗無法使用。請檢查快速鍵衝突後再試一次。",
@@ -431,7 +473,7 @@ export const labels: Record<Locale, Labels> = {
     noLevel: "沒有音量資料",
     language: "介面語言",
     privacy: "工作階段隱私權",
-    privacyHint: "僅儲存介面語言、辨識語言和播放速度。重新整理時會清除文字、事件和詞典設定。",
+    privacyHint: "儲存語言偏好、播放速度和上次使用的服務商與模型 ID。重新整理時會清除文字、事件和詞典設定。",
     invalid: "追蹤檔無效。請選擇不超過 2 MiB 的 UTF-8 JSONL 檔案。",
     line: "請檢查行號",
     bridge: "桌面 SDK 無法完成請求。",
