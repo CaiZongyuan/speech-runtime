@@ -79,4 +79,4 @@ mod http;
     feature = "http-responder",
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
-pub use http::HttpResponder;
+pub use http::{HttpProtocol, HttpResponder};
