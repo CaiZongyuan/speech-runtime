@@ -11,7 +11,7 @@ import {
 import { Button } from "./components/ui/button"
 import { Textarea } from "./components/ui/textarea"
 import type { RealtimeSnapshot } from "./native"
-import { Device, RecognitionLanguage, RefreshDevices, SpeechLanguage, type SpeechProps } from "./speech-controls"
+import { Device, RecognitionLanguage, RefreshDevices, SynthesisSettings, type SpeechProps } from "./speech-controls"
 import { VoiceOrb } from "./voice-orb"
 import { ProviderPicker } from "./model-settings"
 import { ContextPanel, TimingPanel } from "./monitor"
@@ -98,8 +98,7 @@ function ConversationSettings({ native, t, recognition, setRecognition }: Speech
       <section className="language-settings">
         <div className="line"><span>{t.recognition}</span><small>TinyASR</small></div>
         <RecognitionLanguage t={t} disabled={disabled} recognition={recognition} setRecognition={setRecognition} />
-        <div className="line"><span>{t.speechLanguage}</span><small>NeuTTS Mini 1</small></div>
-        <SpeechLanguage native={native} t={t} disabled={disabled} />
+        <SynthesisSettings native={native} t={t} disabled={disabled} />
       </section>
       <section className="audio-settings">
         <div className="line">

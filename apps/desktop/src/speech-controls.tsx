@@ -5,8 +5,8 @@ import { Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectVa
 import { ChevronDown, Mic, RefreshCw, Square, Volume2 } from "lucide-react"
 import { Button } from "./components/ui/button"
 import { Textarea } from "./components/ui/textarea"
-import { languages, type Labels, type Locale } from "./i18n"
-import { shortcutKeys, type useNative } from "./native"
+import { languages, speechEngines, type Labels, type Locale } from "./i18n"
+import { miliVoices, shortcutKeys, type useNative } from "./native"
 
 type Props = { native: ReturnType<typeof useNative>; t: Labels }
 
@@ -104,19 +104,48 @@ export function RecognitionLanguage({ t, recognition, setRecognition, disabled }
   )
 }
 
-export function SpeechLanguage({ native, t, disabled }: Props & { disabled: boolean }) {
+export function SynthesisSettings({ native, t, disabled }: Props & { disabled: boolean }) {
   const { options, setOptions } = native
-  return (
+  const mili = options.ttsEngine === "mili"
+  return <>
+    <span className="line">{t.speechEngine}</span>
     <SegmentedControl
-      aria-label={t.speechLanguage} disabled={disabled} value={options.language}
-      onValueChange={(language) => {
-        if (language === "zh" || language === "en") setOptions({ ...options, language })
+      aria-label={t.speechEngine} disabled={disabled} value={options.ttsEngine}
+      onValueChange={(ttsEngine) => {
+        if (ttsEngine) setOptions({ ...options, ttsEngine })
       }}
     >
-      <SegmentedControlItem value="zh">{t.chinese}</SegmentedControlItem>
-      <SegmentedControlItem value="en" lang="en">English</SegmentedControlItem>
+      {Object.entries(speechEngines).map(([value, label]) => (
+        <SegmentedControlItem key={value} value={value}>{label}</SegmentedControlItem>
+      ))}
     </SegmentedControl>
-  )
+    <span className="line">
+      {mili ? t.miliVoice : t.speechLanguage}
+      {mili && <small>{t.chineseOnly}</small>}
+    </span>
+    {mili ? (
+      <SegmentedControl
+        aria-label={t.miliVoice} aria-description={t.chineseOnly} disabled={disabled} value={options.miliVoice}
+        onValueChange={(miliVoice) => {
+          if (miliVoice) setOptions({ ...options, miliVoice })
+        }}
+      >
+        {miliVoices.map(voice => (
+          <SegmentedControlItem key={voice} value={voice}>{t.miliVoices[voice]}</SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+    ) : (
+      <SegmentedControl
+        aria-label={t.speechLanguage} disabled={disabled} value={options.neuttsLanguage}
+        onValueChange={(neuttsLanguage) => {
+          if (neuttsLanguage) setOptions({ ...options, neuttsLanguage })
+        }}
+      >
+        <SegmentedControlItem value="zh">{t.chinese}</SegmentedControlItem>
+        <SegmentedControlItem value="en" lang="en">English</SegmentedControlItem>
+      </SegmentedControl>
+    )}
+  </>
 }
 
 export function RefreshDevices({ native, t, disabled }: Props & { disabled: boolean }) {
@@ -159,8 +188,7 @@ export function SpeechControls({ native, t, recognition, setRecognition, start, 
       </Button>
       <h2>{t.synthesis}</h2>
       <Device native={native} t={t} direction="output" disabled={disabled} />
-      <span>{t.speechLanguage}</span>
-      <SpeechLanguage native={native} t={t} disabled={disabled} />
+      <SynthesisSettings native={native} t={t} disabled={disabled} />
       <Button variant="outline" disabled={disabled || !draft.trim()} onClick={() => native.run("speak", draft)} data-agent-confirm={t.speak}>
         <Volume2 />{t.speak}
       </Button>

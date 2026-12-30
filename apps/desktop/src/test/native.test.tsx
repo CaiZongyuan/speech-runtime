@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { RouterProvider } from "@tanstack/react-router"
 import { createAgent } from "@ui-sdk/react/agent"
@@ -145,12 +145,17 @@ const diagnostics = {
 }
 
 test("monitor retains actual context and only counts measured portions of overlapping stages", async () => {
-  const { user } = await setup((id, job) => respond(id, { ...empty, job, done: true, realtime: { ...conversation, monitor: diagnostics } }))
+  const context = { ...diagnostics.context, tts_engine: "neutts", mili_voice: null }
+  const { user } = await setup((id, job) => respond(id, {
+    ...empty, job, done: true, realtime: { ...conversation, monitor: { ...diagnostics, context } },
+  }))
   await user.click(screen.getByRole("link", { name: "Realtime" }))
   await user.click(await screen.findByRole("button", { name: "Start conversation" }))
   await screen.findByText("Conversation ended")
   await user.click(screen.getByRole("tab", { name: "Monitor" }))
   await screen.findByText("Second turn")
+  expect(screen.getByText("NeuTTS Mini 1", { selector: "dd" })).toBeTruthy()
+  expect(screen.queryByText("Mili voice")).toBeNull()
   expect(screen.getByText("Unknown")).toBeTruthy()
   expect(screen.queryByText("1335 ms")).toBeNull()
   await user.click(button("Previous turn"))
@@ -178,6 +183,32 @@ test("monitor explains which synthesis segment failed and preserves the native c
   expect(button("Start again").disabled).toBe(false)
 })
 
+test("realtime sends a Mandarin Mili voice and keeps the failed session's engine in the monitor", async () => {
+  const context = { ...diagnostics.context, language: "zh-Hant", tts_engine: "mili", mili_voice: "luchuan" }
+  const failed = { ...measured, status: "failed", fault: "mili", failed_segment: 1, status_code: 7 }
+  const { user, actions } = await setup((id, job) => respond(id, {
+    ...empty, job, done: true, fault: "mili", realtime: { ...conversation, monitor: { ...diagnostics, context, turns: [failed] } },
+  }))
+  await user.click(screen.getByRole("link", { name: "Realtime" }))
+  await user.click(await screen.findByRole("radio", { name: "繁體中文" }))
+  await user.click(screen.getByRole("radio", { name: "NeuTTS Mini 1" }))
+  await user.keyboard("{ArrowRight}{Tab}{ArrowLeft}")
+  expect(screen.getByRole("radio", { name: "Lu Chuan", checked: true })).toBe(document.activeElement)
+  await user.click(button("Start conversation"))
+  await screen.findByText(/Segment 1 · Mili-TTS 7/)
+  expect(screen.getByRole("alert").textContent).toMatch(/could not synthesize speech/)
+  expect(actions[0]).toEqual({
+    type: "realtime", language: "zh-Hant", speech_language: "zh", tts_engine: "mili", mili_voice: "luchuan",
+    device: null, output_device: null, terms: { dictionary: "", project: null },
+    responder: "echo", reply: "", endpoint: "", model: "",
+  })
+  await user.click(screen.getByRole("tab", { name: "Session" }))
+  await user.click(screen.getByRole("radio", { name: "NeuTTS Mini 1" }))
+  await user.click(screen.getByRole("tab", { name: "Monitor" }))
+  expect(screen.getByText("Mili-TTS", { selector: "dd" })).toBeTruthy()
+  expect(screen.getByText("Lu Chuan", { selector: "dd" })).toBeTruthy()
+})
+
 test("realtime is opt-in, reports both channels and stops across routes without replacing the draft", async () => {
   let pending = { job: 0, id: 0 }
   const { user, draft, actions } = await setup((id, job) => {
@@ -193,7 +224,7 @@ test("realtime is opt-in, reports both channels and stops across routes without 
   const labels = agent.snapshot().filter(entry => !entry.offPage && entry.component !== "more" && entry.component !== "closed")
   for (const entry of labels) expect(entry.label, entry.component).toBeTruthy()
   expect(labels.map(entry => entry.label)).toEqual(expect.arrayContaining([
-    "Response mode", "Microphone", "Speaker", "Speech language", "Recognition language", "Start conversation",
+    "Response mode", "Microphone", "Speaker", "Speech engine", "Speech language", "Recognition language", "Start conversation",
   ]))
   expect((await agent.act({ steps: [{ ref: "Start conversation", action: "press" }] })).ok).toBe(false)
   expect(actions).toHaveLength(0)
@@ -330,7 +361,7 @@ test("one explicit capture streams levels, keeps edits on finish and stays contr
   const controls = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "more" && entry.component !== "closed")
   for (const entry of controls) expect(entry.label, entry.component).toBeTruthy()
   expect(controls.map((entry) => entry.label)).toEqual(expect.arrayContaining([
-    "Microphone", "Speaker", "Recognition language", "Draft mode", "Speech language", "Start dictation", "Read draft aloud",
+    "Microphone", "Speaker", "Recognition language", "Draft mode", "Speech engine", "Speech language", "Start dictation", "Read draft aloud",
   ]))
   expect((await agent.act({ steps: [{ ref: "Start dictation", action: "press" }] })).ok).toBe(false)
   expect(actions).toHaveLength(0)
@@ -398,6 +429,41 @@ test("scoped cleanup requires acceptance and speech reads the chosen draft snaps
   expect(actions).toContainEqual({ type: "stop", job: next.job })
   expect(editor.value).toBe("Rust!")
   expect(JSON.stringify(localStorage)).not.toContain("sdk")
+})
+
+test("draft playback fixes Mili to Chinese and restores the previous NeuTTS language", async () => {
+  let first = true
+  const { user, draft, actions } = await setup((id, job) => {
+    respond(id, { ...empty, job, done: true, fault: first ? "mili_model" : undefined })
+    first = false
+  })
+  const language = () => within(screen.getByRole("radiogroup", { name: "Speech language" }))
+  await user.type(draft, "你好")
+  await user.click(language().getByRole("radio", { name: "English" }))
+  for (const [ref, initial, label] of [["Speech engine", "neutts", "Mili-TTS"], ["Mili voice", "suqing", "Lin Xi"]]) {
+    const control = agent.snapshot().find(entry => !entry.offPage && entry.label === ref)
+    expect(control?.value).toBe(initial)
+    const item = control?.items?.find(item => item.label === label)
+    expect(item).toBeDefined()
+    const result = await agent.act({ steps: [{ ref, action: "setValue", args: [item!.label] }] })
+    expect(result.ok, result.error?.message).toBe(true)
+  }
+  expect(screen.queryByRole("radiogroup", { name: "Speech language" })).toBeNull()
+  expect(screen.getByText("Chinese only")).toBeTruthy()
+  expect(screen.getByRole("radio", { name: "Lin Xi", checked: true })).toBeTruthy()
+  await user.click(button("Read draft aloud"))
+  const speak = { type: "speak", text: "你好", device: null, terms: { dictionary: "", project: null } }
+  expect(actions[0]).toEqual({ ...speak, language: "zh", tts_engine: "mili", mili_voice: "linxi" })
+  expect((await screen.findByRole("alert")).textContent).toMatch(/Install or verify.*Mili-TTS/)
+  expect(draft.value).toBe("你好")
+  await user.click(screen.getByRole("radio", { name: "NeuTTS Mini 1" }))
+  expect(language().getByRole("radio", { name: "English", checked: true })).toBeTruthy()
+  await user.click(button("Read draft aloud"))
+  await user.click(language().getByRole("radio", { name: "Chinese" }))
+  await user.click(button("Read draft aloud"))
+  expect(actions.filter(action => action.type === "speak").slice(1)).toEqual([
+    { ...speak, language: "en" }, { ...speak, language: "zh" },
+  ])
 })
 
 test("pagehide cancels a pending worker and drops a late response", async () => {
