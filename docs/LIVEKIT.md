@@ -2,6 +2,12 @@
 
 [M2](https://github.com/CaiZongyuan/speech-runtime/issues/4) source review of LiveKit Agents Python `08db4e9` and Speech Runtime `6525e11`. Live echo, double-talk and acoustic delay still require device measurements. [Release gates](https://github.com/CaiZongyuan/speech-runtime/blob/6525e1172c4d7fdbd6906b5aa99926df0e8b3419/docs/VALIDATION.md#L60-L69)
 
+## Applied changes since the comparison
+
+The live adapter now holds an EOU cue until substantive words and the silence threshold coincide. A correction can then replace withdrawn text within the remaining window. Short acknowledgements require an actual playout cursor at onset. The fixed policy retains its original deadlines, so a correction after retirement still requires a new utterance. [Input](../crates/speech-runtime/src/live/input.rs) · [Regression cases](../crates/speech-runtime/src/live/input/tests.rs)
+
+Speaker setup overlaps responder startup. The transport checks cancellation during blocked reads. The monitor separates first answer text from HTTP and reasoning progress. Optional history includes only completed playout. Interrupted prefixes and speculative requests stay excluded. [Worker](../crates/speech-runtime/src/live/reply.rs) · [Transport](../crates/speech-runtime/src/responder/http/transport.rs) · [Timing and context](DESKTOP.md#inspect-a-slow-or-failed-reply)
+
 ## Turn boundaries
 
 LiveKit debounces from the last speech boundary. An unlikely end-of-turn prediction extends the minimum delay to the maximum. Resumed speech cancels the decision. A late final can restart the check with elapsed silence credited. [Minimum](https://github.com/livekit/agents/blob/08db4e9e727f1ff6246d89a4c50ae1e7a9984543/livekit-agents/livekit/agents/voice/audio_recognition.py#L1734-L1742) · [Prediction](https://github.com/livekit/agents/blob/08db4e9e727f1ff6246d89a4c50ae1e7a9984543/livekit-agents/livekit/agents/voice/audio_recognition.py#L1818-L1835) · [Continuation](https://github.com/livekit/agents/blob/08db4e9e727f1ff6246d89a4c50ae1e7a9984543/livekit-agents/livekit/agents/voice/audio_recognition.py#L1581-L1594) · [Late final](https://github.com/livekit/agents/blob/08db4e9e727f1ff6246d89a4c50ae1e7a9984543/livekit-agents/livekit/agents/voice/audio_recognition.py#L1390-L1428) · [Remaining delay](https://github.com/livekit/agents/blob/08db4e9e727f1ff6246d89a4c50ae1e7a9984543/livekit-agents/livekit/agents/voice/audio_recognition.py#L1962-L1975)

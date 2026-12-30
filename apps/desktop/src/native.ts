@@ -27,6 +27,7 @@ const turn = z.object({
   endpoint_ms: milliseconds.nullable(),
   offsets: z.object({
     worker: milliseconds.optional(), output_ready: milliseconds.optional(), request: milliseconds.optional(),
+    response_headers: milliseconds.optional(), first_event: milliseconds.optional(), first_reasoning: milliseconds.optional(),
     first_text: milliseconds.optional(), response_end: milliseconds.optional(), synthesis_end: milliseconds.optional(),
     first_render: milliseconds.optional(), playback_end: milliseconds.optional(),
   }),
@@ -34,12 +35,15 @@ const turn = z.object({
   input: z.string().max(4096), reply: z.string().max(4096), spoken: z.string().max(4096),
   segments: z.int().nonnegative(), first_boundary: z.string().nullable(),
   failed_segment: z.int().positive().nullable(), fault: fault.nullable(), status_code: z.int().nullable(),
+  reasoning_tokens: z.int().nonnegative().nullish(),
+  history: z.array(z.object({ user: z.string().max(4096), assistant: z.string().max(4096) })).max(3).default([]),
 })
 const monitor = z.object({
   context: z.object({
     mode: z.enum(["echo", "fixed", "provider", "http"]),
     model: z.string().nullable(), provider: z.string().nullable(), origin: z.string().nullable(),
     protocol: z.string().nullable(), instructions: z.string().nullable(),
+    requested_effort: z.string().nullish(),
     language: z.string(), speech_language: z.string(), hotwords: z.array(z.string()).max(32),
   }),
   asr_load_ms: milliseconds.nullable(), tts_load_ms: milliseconds.nullable(),
@@ -96,6 +100,8 @@ type Options = {
   reply: string
   endpoint: string
   model: string
+  voiceMode: boolean
+  rememberTurns: boolean
 }
 
 async function call(action: object, id?: number) {
@@ -118,6 +124,7 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
   const [options, setOptions] = useState<Options>({
     input: null, output: null, language: "zh", clean: true, dictionary: "", project: "", key: "F8",
     responder: "echo", reply: "", endpoint: "", model: "",
+    voiceMode: true, rememberTurns: false,
   })
   const [devices, setDevices] = useState<z.infer<typeof device>[]>([])
   const [operation, setOperation] = useState<Operation>()
@@ -206,6 +213,9 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
           endpoint: options.responder === "http" ? options.endpoint.trim() : "",
           model: options.responder === "http" ? options.model.trim() : "",
           ...(options.responder === "provider" && { provider: selection.provider, model: selection.model.trim() }),
+          ...((options.responder === "http" || options.responder === "provider") && {
+            voice_mode: options.voiceMode, remember_turns: options.rememberTurns,
+          }),
         }
       }
       if (ack.parse(await call(action, job)).job !== job) throw "bridge"

@@ -3,6 +3,13 @@ export type Locale = keyof typeof languages
 
 const en = {
   monitor: {
+    voice: "Voice-first replies", concise: "Ask for short spoken answers in plain text.",
+    glm: "Ask for short answers and low reasoning effort. This model still thinks.",
+    remember: "Include recent turns", rememberHint: "Include up to 3 fully played turns from this session in each request.",
+    route: "Connection", direct: "Native HTTP", effort: "Requested effort", low: "Low", observed: "Reasoning signal",
+    detected: "Detected", unknown: "Unknown", tokens: "Reasoning tokens", reasoning: "Model is reasoning",
+    headers: "HTTP headers", event: "First stream event", firstReasoning: "First reasoning signal", waitText: "Reasoning to text",
+    network: "Model timings from request start", prior: "Prior turns sent", providerDefault: "Provider default",
     title: "Monitor", context: "Request context", turn: "Turn", latest: "Latest", previous: "Previous turn", next: "Next turn",
     empty: "Speech and reply timing will appear here after the first turn.",
     total: "Speech end to output", longest: "Longest stage", active: "In progress", ended: "Completed",
@@ -185,6 +192,13 @@ export const labels: Record<Locale, Labels> = {
   en,
   "zh-Hans": {
     monitor: {
+      voice: "语音优先", concise: "要求模型用简短、自然的口语回复。",
+      glm: "要求简短口语回复，并请求低推理强度。此模型仍会思考。",
+      remember: "携带近期对话", rememberHint: "每次请求附带本次会话中最近 3 轮完整送播的对话。",
+      route: "调用方式", direct: "原生 HTTP 直连", effort: "请求的推理强度", low: "低", observed: "推理信号",
+      detected: "已检测到", unknown: "未知", tokens: "推理 token", reasoning: "模型正在思考",
+      headers: "收到响应头", event: "首条流事件", firstReasoning: "首个推理信号", waitText: "推理信号到正文",
+      network: "模型请求计时", prior: "实际发送的历史对话", providerDefault: "服务商默认",
       title: "监控", context: "请求上下文", turn: "轮次", latest: "最新", previous: "上一轮", next: "下一轮",
       empty: "说完第一句话后，这里会显示本轮识别和回复的分段耗时。",
       total: "说完到首次送播", longest: "最耗时", active: "进行中", ended: "已完成",
@@ -364,6 +378,13 @@ export const labels: Record<Locale, Labels> = {
   },
   "zh-Hant": {
     monitor: {
+      voice: "語音優先", concise: "要求模型用簡短、自然的口語回覆。",
+      glm: "要求簡短口語回覆，並請求低推理強度。此模型仍會思考。",
+      remember: "帶入近期對話", rememberHint: "每次請求附帶本次工作階段中最近 3 輪完整送播的對話。",
+      route: "呼叫方式", direct: "原生 HTTP 直連", effort: "請求的推理強度", low: "低", observed: "推理訊號",
+      detected: "已偵測到", unknown: "未知", tokens: "推理 token", reasoning: "模型正在思考",
+      headers: "收到回應標頭", event: "首筆串流事件", firstReasoning: "首個推理訊號", waitText: "推理訊號到正文",
+      network: "模型請求計時", prior: "實際傳送的歷史對話", providerDefault: "服務商預設",
       title: "監控", context: "請求上下文", turn: "輪次", latest: "最新", previous: "上一輪", next: "下一輪",
       empty: "說完第一句話後，這裡會顯示本輪辨識及回覆的分段耗時。",
       total: "說完到首次送播", longest: "最耗時", active: "進行中", ended: "已完成",

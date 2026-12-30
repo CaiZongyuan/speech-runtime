@@ -47,7 +47,8 @@ The [SDK](../crates/speech-runtime/src/live.rs) emits ordered `Stage`, `Segment`
 | Speech span and first transcript | First post-AEC voiced block to the end of the last voiced block or the first nonempty utterance hypothesis, on the 10 ms input clock |
 | End-of-turn wait | End of the last voiced block to the decision block end, including the 160 ms EOU threshold or 650 ms silence fallback |
 | Queue and output | Commit to worker pickup, then pickup to output attachment |
-| First model text | Responder call to first nonempty text delta, including transport and any model-side delay |
+| First model text | Responder call to first non-whitespace response text, including transport and any model-side delay |
+| HTTP progress | Request to successful headers, first parsed SSE data event, and first structured reasoning signal. The monitor also subtracts the reasoning signal offset from the first answer text offset when both exist. |
 | Segmentation | Later of first text and output preparation to first synthesis request after dictionary expansion |
 | First TTS audio | First segment ready to first accepted PCM |
 | Output buffer | First PCM to first observed nonempty render receipt, sampled by the control worker |
@@ -71,7 +72,9 @@ cargo run --release --locked -p speech-cli --features engines -- talk --mic --se
 
 `--mic` is required. Capture defaults to 30 seconds, accepts 0.01 through 3600 seconds and pads a final short DSP block with zeros. At the limit or a fault the host stops input, cancels outstanding replies and joins the workers. Shutdown waits for synchronous native calls and any in-flight transport operation. The command writes JSONL actions, scheduler transitions, playback and capture reports to stdout. Reports include device IDs. It saves no raw PCM or text history.
 
-The default responder produces fixed offline text. Building with `--features engines,http-responder` also enables `--http-endpoint URL --http-model MODEL`. Specifying this pair opts into sending each policy-committed turn's current text snapshot, including any provisional suffix, to an OpenAI-compatible streaming endpoint. Supply the full chat completions URL over HTTPS or loopback HTTP and optionally set `SPEECH_HTTP_API_KEY` in the process environment. Requests have a 30-second timeout. A blocked read can delay release until it returns. Each turn is independent.
+The default responder produces fixed offline text. Building with `--features engines,http-responder` also enables `--http-endpoint URL --http-model MODEL`. Specifying this pair opts into sending each policy-committed turn's current text snapshot, including any provisional suffix, to an OpenAI-compatible streaming endpoint. Supply the full chat completions URL over HTTPS or loopback HTTP and optionally set `SPEECH_HTTP_API_KEY` in the process environment. CLI turns are independent. The desktop offers [optional completed-turn history](DESKTOP.md#realtime).
+
+Requests have a 30-second timeout. During a blocked socket read, the [transport](../crates/speech-runtime/src/responder/http/transport.rs) checks cancellation every 20 ms and preserves the request deadline. DNS, TCP connection establishment and writes still depend on the transport timeout. Output cutoff and reader teardown have independent acknowledgements. [LiveKit comparison](LIVEKIT.md)
 
 ## Interpretation and limits
 

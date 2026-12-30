@@ -318,6 +318,7 @@ impl Responder for HttpResponder {
         if ticket.is_cancelled() {
             return Err(ResponseError::Cancelled);
         }
+        let body = self.body(input);
         let _active = self.cancellation.bind(ticket);
         let mut req = self
             .agent
@@ -326,7 +327,7 @@ impl Responder for HttpResponder {
         for (name, value) in &self.headers {
             req = req.header(name, value);
         }
-        let response = req.send_json(self.body(input));
+        let response = req.send_json(body);
         if ticket.is_cancelled() {
             return Err(ResponseError::Cancelled);
         }

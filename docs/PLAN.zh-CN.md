@@ -362,7 +362,7 @@ Windows 桌面应用采用 **Longbridge Native Shell（NSH）+ WebView2**。NSH 
 | --- | --- | --- |
 | Playground | 听写、整理预览、手改保护、审阅、提交和草稿朗读。[实时对话](DESKTOP.md#realtime) 与 CLI 共用 M2 运行时，支持本地复述、固定回复或流式模型。 | 真机打断、回声和播放延迟实测 |
 | Library | 听写需要的 Models 和 Dictionary | 合成使用的 Voices |
-| Developer | 实时事件和实时对话中的[逐轮耗时与请求上下文](LIVE.md#timing-a-reply) | Benchmarks 和 Replay 复用 CLI 产物 |
+| Developer | 实时事件、[逐轮耗时与请求上下文](LIVE.md#timing-a-reply)、推理信号、取消与可选的完整送播历史。[LiveKit 实现对照](LIVEKIT.md) | Benchmarks 和 Replay 复用 CLI 产物 |
 | Settings | 音频设备、可选快捷键和 [Claude Code、Codex、Pi 模型配置](DESKTOP.md#model-settings) | 实际服务与硬件验证 |
 
 编辑器演示临时与稳定文字、原始和整理文本对照、暂停、恢复、撤销、重做和手动提交。用户可以主动把修正加入词典，后续可支持从项目术语、Markdown 和代码标识符导入。

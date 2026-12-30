@@ -75,6 +75,15 @@ export function TimingPanel({ t, data, turn, select }: Props & { select: (id?: n
           ))}
         </dl>
         <p className="timing-note">{m.timing}</p>
+        {data?.context.protocol && <>
+          <h2>{m.network}</h2>
+          <dl className="metric-grid">
+            <div><dt>{m.headers}</dt><dd>{duration(span(o.request, o.response_headers))}</dd></div>
+            <div><dt>{m.event}</dt><dd>{duration(span(o.request, o.first_event))}</dd></div>
+            <div><dt>{m.firstReasoning}</dt><dd>{duration(span(o.request, o.first_reasoning))}</dd></div>
+            <div><dt>{m.waitText}</dt><dd>{duration(span(o.first_reasoning, o.first_text))}</dd></div>
+          </dl>
+        </>}
         <h2>{m.details}</h2>
         <dl className="metric-grid">
           <div><dt>{m.speech}</dt><dd>{duration(turn.speech_ms)}</dd></div>
@@ -105,15 +114,22 @@ export function ContextPanel({ t, data, turn, mode }: Props & { mode: Diagnostic
   )
   const c = data.context
   const source = c.mode === "provider" ? c.provider : t.live[c.mode]
+  const reasoning = turn?.offsets.first_reasoning != null || (turn?.reasoning_tokens ?? 0) > 0
   return (
     <section className="request-panel">
       <h2>{m.context}</h2>
       <dl>
         <div><dt>{t.live.mode}</dt><dd>{source}</dd></div>
+        {c.protocol && <div><dt>{m.route}</dt><dd>{m.direct}</dd></div>}
         {c.model && <div><dt>{t.models.model}</dt><dd>{c.model}</dd></div>}
         {c.origin && <div><dt>{t.models.host}</dt><dd>{c.origin}</dd></div>}
         {c.protocol && <div><dt>{t.models.protocolLabel}</dt><dd>{c.protocol}</dd></div>}
-        <div><dt>{m.history}</dt><dd>{!c.protocol ? m.localOnly : turn?.offsets.request == null ? "—" : "0"}</dd></div>
+        {c.protocol && <>
+          <div><dt>{m.effort}</dt><dd>{c.requested_effort === "low" ? m.low : m.providerDefault}</dd></div>
+          <div><dt>{m.observed}</dt><dd>{reasoning ? m.detected : m.unknown}</dd></div>
+          <div><dt>{m.tokens}</dt><dd>{turn?.reasoning_tokens ?? "—"}</dd></div>
+        </>}
+        <div><dt>{m.history}</dt><dd>{!c.protocol ? m.localOnly : turn?.offsets.request == null ? "—" : turn.history.length * 2}</dd></div>
         <div><dt>{t.recognition}</dt><dd>{c.language}</dd></div>
         <div><dt>{t.speechLanguage}</dt><dd>{c.speech_language}</dd></div>
       </dl>
@@ -123,6 +139,13 @@ export function ContextPanel({ t, data, turn, mode }: Props & { mode: Diagnostic
         <p>{t.faults[turn.fault]}</p>
       </div>}
       {c.protocol && <><h3>{m.system}</h3><p>{c.instructions ?? m.none}</p></>}
+      {turn && turn.history.length > 0 && <details className="prior-turns">
+        <summary>{m.prior} · {turn.history.length}</summary>
+        {turn.history.map((exchange, index) => <div key={turn.number + "-" + index}>
+          <strong>{t.live.user}</strong><p>{exchange.user}</p>
+          <strong>{t.live.assistant}</strong><p>{exchange.assistant}</p>
+        </div>)}
+      </details>}
       {turn && <>
         <h3>{m.prompt}</h3><p>{turn.input}</p>
         {c.protocol && turn.offsets.request == null && <small>{m.notSent}</small>}

@@ -21,6 +21,18 @@ Use a fresh path for the trace. The deterministic duplex scenario contains 121 o
 
 At `fefe73f` Windows passed 94 default workspace tests and 146 with all features and opt-in local engines (`cargo test --locked --workspace --all-features -- --include-ignored`). The [ASR](ASR.md) and [TTS](TTS.md) guides describe the required local inputs. Additional checks passed for 16 Python host tests, eight ASR producer tests, four TTS timing tests and nine Node tests. The SDK with `async-events,tinyasr` passed checks for wasm32 and all three ARM64 mobile targets.
 
+## Realtime regression checks
+
+Windows 11 x64, Core i7-12700H, local NeuTTS 2.0.1 with the verified Q8 stock assets. The CLI reproduced status 1 after the first segment of `好呀！！没问题。`. It also reproduced the failure with an emoji or Markdown separator alone between lines of otherwise valid speech. After excluding standalone symbol fragments, 24 synthetic prompts containing speech completed, including mixed English, numbers, Markdown and long Mandarin text. Symbols alone yield no synthesis work. [Segmentation fixtures](../crates/speech-tts/tests/segment.rs)
+
+The no-punctuation timing probe held the text stream open and used an immediate fake synthesizer. On this host one baseline run reached the first PCM callback at 516 ms. The early live boundary reached it at 194 ms in the first rerun. This measures buffering with a synthetic producer. The stalled TCP, TLS and SSE loopback tests observed cancellation to reader exit in 25–29 ms in one integrated run. The microphone-to-speaker path and provider response times need separate measurements. [Monitor definitions](LIVE.md#timing-a-reply)
+
+```sh
+cargo test --locked -p speech-runtime --features live,http-responder --lib -- --include-ignored --nocapture
+cargo test --locked -p speech-tts --test segment
+cargo test --locked -p speech-cli --features engines,http-responder live::
+```
+
 ## Recognition and synthesis
 
 Windows 11 x64, Intel Core i7-12700H, 32 GiB RAM. The native TinyASR library was built from revision `8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0` with ABI 10. The installed Mini 1 DLL reported version 2.0.1, SHA-256 `33a324e76351ba5c9cb02845c2e643258ffbb0b50cb2caed4291dc997ed0d7bd`. Its precise source commit is unverified. Mini 1 used the [Q8 stock profile](../models/neutts-mini-1.toml) with four CPU threads and seed 42. The following are local integration checks with synthetic inputs.
@@ -65,7 +77,7 @@ On the same emulator, [Java streaming recognition](ANDROID.md) ran under ART wit
 | AEC and barge-in | Sonora 0.3.0 synthetic echo loop, bounded queue, pause/resume, delayed cutoff and stale-event tests | Live tuning and false-cutoff measurements across speakers and headsets |
 | iOS | ARM64 device and simulator archives, C consumer links, XCFramework and [model-free Swift tests on an x86-64 iPhone 16 simulator, iOS 18.5](https://github.com/CaiZongyuan/speech-runtime/actions/runs/52552060327/job/162596695826) | Recognition with verified assets, app permissions, session changes and physical iPhone validation |
 | Web / Node | Rust WASM, real TinyASR WASM in Node and simulated browser Worker and AudioWorklet APIs | Browser microphone tests across Chromium, Safari and Firefox, browser-local synthesis feasibility |
-| Desktop | Windows x64 NSH release launched in WebView2. The Rust workspace passed 158 all-feature tests with local engines. The host passed 31 native tests including opt-in provider discovery, plus 19 UI tests. | Live microphone and speaker conversation, echo and interruption timing, device changes and system input tests |
+| Desktop | Windows x64 NSH release launched in WebView2. The Rust workspace passed 175 all-feature tests with local engines. The host passed 33 native tests including local discovery, plus 21 UI tests. | Calibrated echo and interruption timing, device changes, extended stability and system input tests |
 | Model configuration | The [native catalog](DESKTOP.md#model-settings) loaded user-level Claude Code, Codex and Pi settings. Local fixture servers verified streaming Chat Completions, Responses and Messages, including cancellation and redaction. | Authenticated live replies from individual upstream providers |
 
 For a release, review the exact engine, model, data and voice terms for each distribution. Project code uses MIT. TinyASR uses GPL-3.0-or-later with an app-store permission, NeuTTS Mini 1 uses the NeuTTS Open License 1.1 and its stock voice sources carry their own conditions. This repository stores lock metadata and uses separate local installations. [ASR terms](ASR.md) · [TTS terms](TTS.md) · [Evaluation and baseline review](EVALUATION.md#b0-review)

@@ -42,7 +42,7 @@ target/release/speech cascade --file sample.wav --reply "已收到。" --output 
 
 在 Windows 桌面端打开「模型配置」，选择本机 Claude Code、Codex 或 Pi 的服务商和模型，点「用于实时对话」。模型列表从本机读取，凭据由原生宿主管理。[配置说明](docs/DESKTOP.md#model-settings)
 
-打开「实时对话 → 监控」查看每轮请求上下文、各阶段耗时、语音合成输入和失败详情。[计时口径](docs/LIVE.md#timing-a-reply)
+打开「实时对话 → 监控」查看每轮请求上下文、HTTP 与推理信号、各阶段耗时、语音合成输入和失败详情。网络回复默认开启「语音优先」，可选「携带近期对话」仅发送已完整送播的轮次。[计时口径](docs/LIVE.md#timing-a-reply) · [LiveKit 实现对照](docs/LIVEKIT.md)
 
 - [Rust 异步识别](docs/ASR.md#read-ordered-events-asynchronously) · [Android JNI](docs/ANDROID.md) · [iOS Swift](docs/IOS.md)
 - [移动端 PCM 生命周期](docs/MOBILE.md) · [C 流式识别](docs/ASR-FFI.md) · [C 调度接口](crates/speech-ffi/README.md)

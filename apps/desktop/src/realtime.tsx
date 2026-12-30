@@ -3,6 +3,7 @@ import { Field, FieldLabel } from "@ui-sdk/react/field"
 import { Input } from "@ui-sdk/react/input"
 import { Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@ui-sdk/react/select"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs"
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch"
 import {
   Activity, AudioLines, Boxes, ChevronDown, Clock3, Cloud, MessageSquareText, Mic, Repeat2, SlidersHorizontal,
   Square, TextQuote, Trash2, Volume2,
@@ -32,6 +33,8 @@ function ReplySettings({ native, t, disabled }: Pick<SpeechProps, "native" | "t"
   const ModeIcon = { echo: Repeat2, fixed: TextQuote, http: Cloud, provider: Boxes }[responder]
   const items = modes.map(value => ({ value, label: value === "provider" ? t.models.mode : t.live[value] }))
   const hint = { echo: t.live.echoHint, fixed: t.live.fixedHint, http: t.live.httpHint, provider: t.models.send }[responder]
+  const modelId = responder === "provider" ? native.selection.model : model.trim()
+  const glm = ["glm-5.3-flash", "glm-5.3", "glm-5.4"].includes(modelId.split("/").at(-1)?.toLowerCase() ?? "")
   return (
     <section className="reply-settings">
       <Select items={items} value={responder} disabled={disabled}
@@ -69,6 +72,20 @@ function ReplySettings({ native, t, disabled }: Pick<SpeechProps, "native" | "t"
             autoComplete="off" spellCheck={false} disabled={disabled} maxLength={256} />
         </Field>
       </>}
+      {(responder === "provider" || responder === "http") && <div className="reply-policy">
+        <label>
+          <span>{t.monitor.voice}</span>
+          <Switch aria-label={t.monitor.voice} checked={options.voiceMode} disabled={disabled}
+            onCheckedChange={voiceMode => setOptions(current => ({ ...current, voiceMode }))}><SwitchThumb /></Switch>
+        </label>
+        <p>{options.voiceMode ? (glm ? t.monitor.glm : t.monitor.concise) : t.monitor.providerDefault}</p>
+        <label>
+          <span>{t.monitor.remember}</span>
+          <Switch aria-label={t.monitor.remember} checked={options.rememberTurns} disabled={disabled}
+            onCheckedChange={rememberTurns => setOptions(current => ({ ...current, rememberTurns }))}><SwitchThumb /></Switch>
+        </label>
+        <p>{t.monitor.rememberHint}</p>
+      </div>}
     </section>
   )
 }
@@ -150,6 +167,8 @@ function Meter({ label, levels, output = false }: { label: string; levels: numbe
 function stageLabel(t: SpeechProps["t"], active: boolean, snapshot?: RealtimeSnapshot) {
   if (!active) return snapshot ? t.live.ended : t.live.ready
   if (!snapshot || snapshot.phase === "preparing") return t.preparing
+  const timing = snapshot.monitor?.turns.at(-1)?.offsets
+  if (snapshot.phase === "thinking" && timing?.first_reasoning != null && timing.first_text == null) return t.monitor.reasoning
   return t.live[snapshot.phase]
 }
 
