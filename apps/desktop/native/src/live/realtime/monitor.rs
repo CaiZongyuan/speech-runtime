@@ -3,7 +3,7 @@ use serde::Serialize;
 use speech_runtime::{
     RequestId,
     live::Stage,
-    responder::HttpProtocol,
+    responder::{Exchange, HttpProtocol},
     tts::TtsError,
     turn::{Action, BLOCK_MS, Endpoint, Observation, Thresholds},
 };
@@ -89,6 +89,7 @@ struct Turn {
     fault: Option<&'static str>,
     status_code: Option<i32>,
     reasoning_tokens: Option<u64>,
+    history: Vec<Exchange>,
 }
 
 fn append(target: &mut String, part: &str) {
@@ -184,6 +185,7 @@ impl Monitor {
                     fault: None,
                     status_code: None,
                     reasoning_tokens: None,
+                    history: Vec::new(),
                 });
             }
             Action::Interrupt => self.stop(),
@@ -213,6 +215,7 @@ impl Monitor {
         }
         let request = match event {
             LiveEvent::Stage { request, .. }
+            | LiveEvent::History { request, .. }
             | LiveEvent::ReasoningTokens { request, .. }
             | LiveEvent::Segment { request, .. }
             | LiveEvent::FirstPcm { request, .. }
@@ -237,6 +240,7 @@ impl Monitor {
                     turn.elapsed_ms = ms;
                 }
             }
+            LiveEvent::History { exchanges, .. } => turn.history = exchanges.to_vec(),
             LiveEvent::ReasoningTokens { count, .. } => turn.reasoning_tokens = Some(*count),
             LiveEvent::Delta { text, .. } => append(&mut turn.reply, text),
             LiveEvent::Segment {

@@ -1,4 +1,4 @@
-use super::{Emit, Responder, ResponseError, ResponseProgress};
+use super::{Emit, Exchange, Responder, ResponseError, ResponseProgress};
 use crate::Ticket;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read};
@@ -50,10 +50,17 @@ pub struct HttpResponder {
     protocol: HttpProtocol,
     headers: HeaderMap,
     voice: bool,
+    history: Option<Vec<Exchange>>,
     agent: ureq::Agent,
 }
 
 impl HttpResponder {
+    /// Retain at most three completed exchanges, scoped to this instance.
+    pub fn with_history(mut self, enabled: bool) -> Self {
+        self.history = enabled.then(Vec::new);
+        self
+    }
+
     /// Opt in to concise speech and a low effort request for compatible GLM routes.
     pub fn with_voice_mode(mut self, enabled: bool) -> Self {
         self.voice = enabled;
@@ -86,6 +93,28 @@ impl HttpResponder {
                 HttpProtocol::Responses => body["instructions"] = json!(text),
                 HttpProtocol::AnthropicMessages => body["system"] = json!(text),
             }
+        }
+        if let Some(history) = &self.history
+            && !history.is_empty()
+        {
+            let key = if self.protocol == HttpProtocol::Responses {
+                "input"
+            } else {
+                "messages"
+            };
+            let messages = body[key]
+                .as_array_mut()
+                .expect("structured conversation request");
+            let current = messages.len() - 1;
+            messages.splice(
+                current..current,
+                history.iter().flat_map(|exchange| {
+                    [
+                        json!({"role":"user", "content":exchange.user}),
+                        json!({"role":"assistant", "content":exchange.assistant}),
+                    ]
+                }),
+            );
         }
         if let Some(effort) = self.requested_effort() {
             match self.protocol {
@@ -194,6 +223,7 @@ impl HttpResponder {
             protocol,
             headers,
             voice: false,
+            history: None,
             agent,
         })
     }
@@ -244,6 +274,27 @@ fn provider_headers(headers: Vec<(String, String)>) -> Result<HeaderMap, Respons
 }
 
 impl Responder for HttpResponder {
+    fn history(&self) -> Option<&[Exchange]> {
+        self.history.as_deref()
+    }
+
+    fn record_playout(&mut self, turn: Exchange) {
+        let Some(history) = &mut self.history else {
+            return;
+        };
+        if turn.user.len() > Exchange::MAX_BYTES
+            || turn.assistant.len() > Exchange::MAX_BYTES
+            || turn.user.trim().is_empty()
+            || turn.assistant.trim().is_empty()
+        {
+            return;
+        }
+        if history.len() == 3 {
+            history.remove(0);
+        }
+        history.push(turn);
+    }
+
     fn stream(
         &mut self,
         ticket: &Ticket,
@@ -636,6 +687,53 @@ data: [DONE]
             .with_voice_mode(true);
         assert!(other.requested_effort().is_none());
         assert!(other.body("test").get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn history_uses_only_opted_in_playout_and_keeps_the_current_request_last() {
+        for protocol in [
+            HttpProtocol::ChatCompletions,
+            HttpProtocol::Responses,
+            HttpProtocol::AnthropicMessages,
+        ] {
+            let mut client = HttpResponder::configured(
+                "https://example.org/v1",
+                "default",
+                protocol,
+                vec![],
+                TIMEOUT,
+            )
+            .unwrap()
+            .with_voice_mode(true);
+            let turn = |n| Exchange {
+                user: format!("user-{n}"),
+                assistant: format!("spoken-{n}"),
+            };
+            client.record_playout(turn(0));
+            assert!(client.history().is_none());
+            let mut client = client.with_history(true);
+            for n in 1..=4 {
+                client.record_playout(turn(n));
+            }
+            client.record_playout(Exchange {
+                user: "long".into(),
+                assistant: "x".repeat(4097),
+            });
+            assert_eq!(client.history().unwrap().len(), 3);
+            let body = client.body("current");
+            let key = if protocol == HttpProtocol::Responses {
+                "input"
+            } else {
+                "messages"
+            };
+            let messages = body[key].as_array().unwrap();
+            let start = usize::from(protocol == HttpProtocol::ChatCompletions);
+            assert_eq!(messages.len(), start + 7);
+            assert_eq!(messages[start]["content"], "user-2");
+            assert_eq!(messages[start + 5]["content"], "spoken-4");
+            assert_eq!(messages.last().unwrap()["role"], "user");
+            assert!(messages.last().unwrap().to_string().contains("current"));
+        }
     }
 
     #[test]

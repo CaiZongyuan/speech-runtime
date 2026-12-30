@@ -51,6 +51,8 @@ pub(crate) struct Options {
     provider: String,
     #[serde(default)]
     voice_mode: bool,
+    #[serde(default)]
+    remember_turns: bool,
 }
 
 // Compare the exact operator-configured destination before even reading a key.
@@ -69,7 +71,9 @@ struct Selected {
 impl Options {
     fn responder(&self, catalog: &super::providers::Catalog) -> Result<Selected> {
         let http = |client: HttpResponder| {
-            let client = client.with_voice_mode(self.voice_mode);
+            let client = client
+                .with_voice_mode(self.voice_mode)
+                .with_history(self.remember_turns);
             let mut context = ReplyContext::new(self);
             context.set_http(&client);
             Ok(Selected {

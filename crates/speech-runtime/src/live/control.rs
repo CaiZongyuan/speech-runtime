@@ -101,6 +101,13 @@ impl<'a, S: SinkControl> Control<'a, S> {
         self.session.active().is_some()
     }
 
+    /// A pending model request is interruptible, but has no audio to acknowledge.
+    pub fn playing(&self) -> bool {
+        self.output.as_ref().is_some_and(|out| {
+            self.session.active().is_some_and(|t| t.id() == out.request) && out.sink.cursor() > 0
+        })
+    }
+
     pub fn stopped(&self) -> bool {
         self.jobs.is_none()
     }

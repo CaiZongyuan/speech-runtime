@@ -3,7 +3,7 @@ use crate::{
     SpeechError,
     audio::{AudioError, PcmPlayer, RenderReference},
     reply::{ReplyConfig, synthesize_segment},
-    responder::{Responder, ResponseError, ResponseProgress},
+    responder::{Exchange, Responder, ResponseError, ResponseProgress},
     tts::{Segmenter, TtsEngine, TtsError, TtsEvent, TtsRequest},
 };
 use std::{
@@ -30,6 +30,11 @@ pub(super) fn worker(
             continue;
         }
         control.lock().unwrap().log(job.milestone(Stage::Worker));
+        let mut exchange = (responder.history().is_some() && job.text.len() <= Exchange::MAX_BYTES)
+            .then(|| Exchange {
+                user: job.text.clone(),
+                assistant: String::new(),
+            });
         // Open the output concurrently with the committed request. The bounded
         // delta channel holds early text until the player is ready.
         let mut output = None;
@@ -44,30 +49,38 @@ pub(super) fn worker(
                     Err("render reference queue unavailable".into())
                 };
             }
-            synthesize(&config.reply, &mut engine, &job, control, deltas, |event| {
-                let reserved = match &event {
-                    TtsEvent::Pcm(chunk) => {
-                        let frames = chunk
-                            .samples
-                            .len()
-                            .try_into()
-                            .map_err(|_| SpeechError::InvalidRange)?;
-                        control.lock().unwrap().reserve(id, chunk.segment, frames)
+            synthesize(
+                &config.reply,
+                &mut engine,
+                &job,
+                control,
+                deltas,
+                &mut exchange,
+                |event| {
+                    let reserved = match &event {
+                        TtsEvent::Pcm(chunk) => {
+                            let frames = chunk
+                                .samples
+                                .len()
+                                .try_into()
+                                .map_err(|_| SpeechError::InvalidRange)?;
+                            control.lock().unwrap().reserve(id, chunk.segment, frames)
+                        }
+                        TtsEvent::Word(word) => control.lock().unwrap().generated(word),
+                    };
+                    if reserved == Err(SpeechError::Stale) && job.ticket.is_cancelled() {
+                        return Ok(());
                     }
-                    TtsEvent::Word(word) => control.lock().unwrap().generated(word),
-                };
-                if reserved == Err(SpeechError::Stale) && job.ticket.is_cancelled() {
-                    return Ok(());
-                }
-                reserved?;
-                let TtsEvent::Pcm(chunk) = event else {
-                    return Ok(());
-                };
-                match player.push(&chunk.samples) {
-                    Err(AudioError::Cancelled) if job.ticket.is_cancelled() => Ok(()),
-                    result => Ok(result?),
-                }
-            })
+                    reserved?;
+                    let TtsEvent::Pcm(chunk) = event else {
+                        return Ok(());
+                    };
+                    match player.push(&chunk.samples) {
+                        Err(AudioError::Cancelled) if job.ticket.is_cancelled() => Ok(()),
+                        result => Ok(result?),
+                    }
+                },
+            )
         });
         if result.is_err() {
             control.lock().unwrap().stop()?;
@@ -100,8 +113,16 @@ pub(super) fn worker(
         }
         result?;
         released?;
-        report?;
+        let report = report?;
         closed?;
+        drop(state);
+        if !job.ticket.is_cancelled()
+            && !report.stats.cancelled
+            && report.wav_frames > 0
+            && let Some(exchange) = exchange
+        {
+            responder.record_playout(exchange);
+        }
     }
     Ok(())
 }
@@ -120,6 +141,12 @@ pub(super) fn stream(
         let reader = scope.spawn(move || {
             if ticket.is_cancelled() {
                 return Ok(());
+            }
+            if let Some(exchanges) = responder.history() {
+                control.lock().unwrap().log(LiveEvent::History {
+                    request: ticket.id(),
+                    exchanges,
+                });
             }
             control.lock().unwrap().log(job.milestone(Stage::Request));
             let mut first = true;
@@ -187,6 +214,7 @@ pub(super) fn synthesize(
     job: &Job,
     control: &Mutex<Control<'_>>,
     deltas: &Receiver<String>,
+    exchange: &mut Option<Exchange>,
     mut push: impl FnMut(TtsEvent) -> Result<()>,
 ) -> Result<()> {
     let ticket = &job.ticket;
@@ -239,7 +267,23 @@ pub(super) fn synthesize(
             if result == Err(TtsError::Cancelled) && ticket.is_cancelled() {
                 return Ok(());
             }
-            produced |= result? > 0;
+            let frames = result?;
+            if let Some(turn) = exchange {
+                if frames == 0
+                    || turn.assistant.len()
+                        + segment.text.len()
+                        + usize::from(!turn.assistant.is_empty())
+                        > Exchange::MAX_BYTES
+                {
+                    *exchange = None;
+                } else {
+                    if !turn.assistant.is_empty() {
+                        turn.assistant.push(' ');
+                    }
+                    turn.assistant.push_str(&segment.text);
+                }
+            }
+            produced |= frames > 0;
         }
         if delta.is_none() {
             if !ticket.is_cancelled() {

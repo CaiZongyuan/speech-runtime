@@ -23,6 +23,18 @@ impl std::error::Error for ResponseError {}
 
 type Emit<'a> = dyn FnMut(&str) -> Result<(), ResponseError> + 'a;
 
+/// One complete turn, committed to session memory only after confirmed playout.
+#[derive(Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Exchange {
+    pub user: String,
+    pub assistant: String,
+}
+
+impl Exchange {
+    pub const MAX_BYTES: usize = 4096;
+}
+
 /// Non-text stream evidence. Reasoning payloads never enter the speech sink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseProgress {
@@ -33,6 +45,13 @@ pub enum ResponseProgress {
 }
 
 pub trait Responder {
+    /// Opt in to receiving completed turns. A new session starts empty.
+    fn history(&self) -> Option<&[Exchange]> {
+        None
+    }
+
+    fn record_playout(&mut self, _turn: Exchange) {}
+
     fn stream(
         &mut self,
         ticket: &Ticket,

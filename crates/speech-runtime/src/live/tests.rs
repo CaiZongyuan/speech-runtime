@@ -88,6 +88,20 @@ fn first_reply<S: SinkControl>() -> (Control<'static, S>, Job, Receiver<Job>, Re
 }
 
 #[test]
+fn potential_backchannels_require_a_real_playout_cursor() {
+    let sink = Sink::default();
+    let (mut state, job, _jobs, _events) = first_reply();
+    assert!(state.replying() && !state.playing());
+    state.attach(&job, &sink);
+    state.reserve(job.ticket.id(), SegmentId(1), 240).unwrap();
+    assert!(!state.playing());
+    sink.cursor.set(120);
+    assert!(state.playing());
+    state.stop().unwrap();
+    assert!(!state.playing());
+}
+
+#[test]
 fn live_backchannel_and_barge_in_with_delayed_engine_release() {
     let sink = Sink::default();
     let (mut state, first, jobs, events) = first_reply();
@@ -320,6 +334,7 @@ fn first_speakable_phrase_does_not_wait_half_a_second_for_punctuation() {
         &job,
         &control,
         &receive,
+        &mut None,
         |event| {
             if matches!(event, TtsEvent::Pcm(_)) {
                 first.get_or_insert_with(|| start.elapsed());
@@ -354,6 +369,7 @@ fn silent_reply_ends_only_the_current_turn_and_never_calls_the_engine() {
                 &job,
                 &control,
                 deltas,
+                &mut None,
                 |_| panic!("symbol reached synthesis"),
             )
         },
@@ -385,6 +401,7 @@ fn streams_a_segmented_mock_without_devices() {
                 &job,
                 &control,
                 deltas,
+                &mut None,
                 |event| {
                     match event {
                         TtsEvent::Word(word) => words.push(word.text),
@@ -533,6 +550,10 @@ fn echo_preserves_the_utterance_and_applies_scoped_pronunciation_only_to_speech(
     let (state, job, _jobs, events) = first_reply();
     let control = Mutex::new(state);
     let mut spoken = String::new();
+    let mut exchange = Some(crate::responder::Exchange {
+        user: job.text.clone(),
+        assistant: String::new(),
+    });
     reply::stream(&job, &mut EchoResponder, &control, |deltas| {
         reply::synthesize(
             &config(&dictionary).reply,
@@ -540,6 +561,7 @@ fn echo_preserves_the_utterance_and_applies_scoped_pronunciation_only_to_speech(
             &job,
             &control,
             deltas,
+            &mut exchange,
             |event| {
                 if let TtsEvent::Word(word) = event {
                     spoken.push_str(&word.text);
@@ -550,6 +572,7 @@ fn echo_preserves_the_utterance_and_applies_scoped_pronunciation_only_to_speech(
     })
     .unwrap();
     assert_eq!(spoken, "one");
+    assert_eq!(exchange.unwrap().assistant, "first");
     let seen = events.try_iter().collect::<Vec<_>>();
     assert!(seen.contains(&Seen::Delta("first".into())));
     assert!(seen.contains(&Seen::Segment("one".into())));

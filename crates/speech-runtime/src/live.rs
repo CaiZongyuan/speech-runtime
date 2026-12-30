@@ -12,7 +12,7 @@ use crate::{
     audio::{self, AudioError, AudioReport, EchoCanceller, RenderReference},
     duplex::DuplexError,
     reply::ReplyConfig,
-    responder::{Responder, ResponseError},
+    responder::{Exchange, Responder, ResponseError},
     tts::{Boundary, GeneratedWord, TtsEngine, TtsError},
     turn::{Action, BLOCK_MS, Observation, voiced_16k},
     words::WordDelivery,
@@ -102,6 +102,11 @@ pub enum Stage {
 /// carries the current utterance, including provisional revisions. Only Respond
 /// commits it to a responder. Reply deltas are generated text, not render proof.
 pub enum LiveEvent<'a> {
+    /// The exact prior exchanges selected for this committed request.
+    History {
+        request: RequestId,
+        exchanges: &'a [Exchange],
+    },
     ReasoningTokens {
         request: RequestId,
         count: u64,
@@ -262,7 +267,7 @@ impl Capture {
         let voiced = voiced_16k(&block, args.minimum_rms);
         if voiced {
             self.utterance
-                .voice(at_ms, control.lock().unwrap().replying());
+                .voice(at_ms, control.lock().unwrap().playing());
         }
         for event in self.recognition.try_iter() {
             control.lock().unwrap().log(LiveEvent::Recognition {
