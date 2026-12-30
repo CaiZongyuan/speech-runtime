@@ -5,6 +5,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 use ureq::http::{HeaderMap, HeaderName, HeaderValue, Uri};
 
+mod transport;
+
 /// Request body and server-sent event format for a text-only endpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HttpProtocol {
@@ -50,6 +52,7 @@ pub struct HttpResponder {
     protocol: HttpProtocol,
     headers: HeaderMap,
     agent: ureq::Agent,
+    cancellation: transport::Cancellation,
 }
 
 impl HttpResponder {
@@ -143,13 +146,14 @@ impl HttpResponder {
             // even when the host has a process-wide HTTP proxy configured.
             config = config.proxy(None);
         }
-        let agent = config.build().into();
+        let (agent, cancellation) = transport::agent(config.build());
         Ok(Self {
             endpoint,
             model: model.to_owned(),
             protocol,
             headers,
             agent,
+            cancellation,
         })
     }
 }
@@ -208,6 +212,7 @@ impl Responder for HttpResponder {
         if ticket.is_cancelled() {
             return Err(ResponseError::Cancelled);
         }
+        let _active = self.cancellation.bind(ticket);
         let mut req = self
             .agent
             .post(self.endpoint.clone())
