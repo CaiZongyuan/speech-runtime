@@ -69,6 +69,22 @@ fn segments_consistently_at_every_token_split() {
 }
 
 #[test]
+fn live_first_phrase_uses_a_shorter_budget_without_splitting_identifiers() {
+    let mut s = Segmenter::live();
+    assert!(s.push("这是一个没有标点的完整短句", 20).unwrap().is_empty());
+    assert!(s.push("", 199).unwrap().is_empty());
+    let first = s.push("接下来还有一句话", 200).unwrap();
+    assert_eq!(first[0].text, "这是一个没有标点的完整短句");
+    assert_eq!(first[0].reason, Boundary::Timeout);
+    assert!(s.push("", 380).unwrap().is_empty());
+    assert_eq!(s.push("", 700).unwrap()[0].text, "接下来还有一句话");
+    let mut english = Segmenter::live();
+    english.push("Call getUser", 0).unwrap();
+    assert!(english.push("ID ", 180).unwrap().is_empty());
+    assert_eq!(english.push("now", 190).unwrap()[0].text, "Call getUserID");
+}
+
+#[test]
 fn skipped_timeout_and_tail_do_not_repeat_or_renumber_speech() {
     let mut s = Segmenter::new(20, 100).unwrap();
     let first = s.push("你好！😊", 0).unwrap();

@@ -118,6 +118,51 @@ const conversation = {
   ],
 }
 
+const measured = {
+  number: 1, status: "completed", elapsed_ms: 2230, endpoint: "recognizer",
+  speech_ms: 1140, asr_ms: 375, endpoint_ms: 160,
+  offsets: { worker: 5, output_ready: 90, request: 10, first_text: 850, response_end: 1310,
+    synthesis_end: 1500, first_render: 1175, playback_end: 2230 },
+  first_segment_ms: 1030, first_pcm_ms: 1105, first_boundary: "Timeout", segments: 2,
+  input: "Original turn", reply: "Model output", spoken: "Spoken text", failed_segment: null, fault: null, status_code: null,
+}
+const diagnostics = {
+  context: { mode: "provider", provider: "codex:local", origin: "http://localhost:1234", protocol: "OpenAI Responses",
+    model: "voice-model", instructions: "Reply in plain text.", language: "zh-Hans", speech_language: "zh", hotwords: ["PyTorch"] },
+  asr_load_ms: 1250, tts_load_ms: 230,
+  turns: [measured, { ...measured, number: 2, input: "Second turn", status: "interrupted", offsets: { worker: 3 } }],
+}
+
+test("monitor retains actual context and only counts measured portions of overlapping stages", async () => {
+  const { user } = await setup((id, job) => respond(id, { ...empty, job, done: true, realtime: { ...conversation, monitor: diagnostics } }))
+  await user.click(screen.getByRole("link", { name: "Realtime" }))
+  await user.click(await screen.findByRole("button", { name: "Start conversation" }))
+  await screen.findByText("Conversation ended")
+  await user.click(screen.getByRole("tab", { name: "Monitor" }))
+  await screen.findByText("Second turn")
+  expect(screen.queryByText("1335 ms")).toBeNull()
+  await user.click(button("Previous turn"))
+  for (const text of ["Original turn", "Reply in plain text.", "Spoken text", "PyTorch", "1335 ms", "840 ms", "180 ms", "75 ms", "70 ms"]) {
+    expect(screen.getByText(text)).toBeTruthy()
+  }
+  expect(JSON.stringify(localStorage)).not.toMatch(/voice-model|PyTorch|Original turn/)
+  await user.click(button("Next turn"))
+  expect(screen.getByText("Second turn")).toBeTruthy()
+})
+
+test("monitor explains which synthesis segment failed and preserves the native code", async () => {
+  const failed = { ...measured, status: "failed", fault: "tts_input", failed_segment: 2, status_code: 1 }
+  const { user } = await setup((id, job) => respond(id, {
+    ...empty, job, done: true, fault: "tts_input", realtime: { ...conversation, monitor: { ...diagnostics, turns: [failed] } },
+  }))
+  await user.click(screen.getByRole("link", { name: "Realtime" }))
+  await user.click(await screen.findByRole("button", { name: "Start conversation" }))
+  await screen.findByText(/Segment 2 · NeuTTS 1/)
+  expect(screen.getByText(/rejected a segment/)).toBeTruthy()
+  expect(screen.getByText("Spoken text")).toBeTruthy()
+  expect(button("Start again").disabled).toBe(false)
+})
+
 test("realtime is opt-in, reports both channels and stops across routes without replacing the draft", async () => {
   let pending = { job: 0, id: 0 }
   const { user, draft, actions } = await setup((id, job) => {

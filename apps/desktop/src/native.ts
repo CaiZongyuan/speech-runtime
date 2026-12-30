@@ -9,13 +9,46 @@ const fault = z.enum([
   "asr_model", "tts_model", "device", "dictionary", "text", "language", "busy", "overrun",
   "trace_limit", "pressure", "asr", "tts", "worker", "stale", "bridge", "shortcut",
   "responder", "realtime", "provider",
+  "tts_input", "tts_truncated", "tts_output", "tts_empty", "tts_memory",
 ])
 type Fault = z.infer<typeof fault>
 export const shortcutKeys = ["F6", "F7", "F8", "F9"] as const
 const shortcutStatus = z.enum(["ready", "preparing", "listening", "finishing", "inserted", "cancelled", "protected"])
 const device = z.object({ name: z.string().max(1024), input: z.boolean(), output: z.boolean() })
 const peaks = z.array(z.number().min(0).max(1)).max(96)
+const milliseconds = z.int().nonnegative()
+const turn = z.object({
+  number: z.int().positive(),
+  status: z.enum(["running", "completed", "interrupted", "failed", "silent"]),
+  elapsed_ms: milliseconds,
+  endpoint: z.enum(["recognizer", "silence"]),
+  speech_ms: milliseconds.nullable(),
+  asr_ms: milliseconds.nullable(),
+  endpoint_ms: milliseconds.nullable(),
+  offsets: z.object({
+    worker: milliseconds.optional(), output_ready: milliseconds.optional(), request: milliseconds.optional(),
+    first_text: milliseconds.optional(), response_end: milliseconds.optional(), synthesis_end: milliseconds.optional(),
+    first_render: milliseconds.optional(), playback_end: milliseconds.optional(),
+  }),
+  first_segment_ms: milliseconds.nullable(), first_pcm_ms: milliseconds.nullable(),
+  input: z.string().max(4096), reply: z.string().max(4096), spoken: z.string().max(4096),
+  segments: z.int().nonnegative(), first_boundary: z.string().nullable(),
+  failed_segment: z.int().positive().nullable(), fault: fault.nullable(), status_code: z.int().nullable(),
+})
+const monitor = z.object({
+  context: z.object({
+    mode: z.enum(["echo", "fixed", "provider", "http"]),
+    model: z.string().nullable(), provider: z.string().nullable(), origin: z.string().nullable(),
+    protocol: z.string().nullable(), instructions: z.string().nullable(),
+    language: z.string(), speech_language: z.string(), hotwords: z.array(z.string()).max(32),
+  }),
+  asr_load_ms: milliseconds.nullable(), tts_load_ms: milliseconds.nullable(),
+  turns: z.array(turn).max(10),
+})
+export type Diagnostics = z.infer<typeof monitor>
+export type Turn = z.infer<typeof turn>
 const realtime = z.object({
+  monitor: monitor.optional(),
   phase: z.enum(["preparing", "listening", "thinking", "speaking", "paused"]),
   elapsed_ms: z.int().nonnegative(),
   turns: z.int().nonnegative(),

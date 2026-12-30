@@ -67,6 +67,14 @@ For a manually entered server requiring authentication, set `SPEECH_HTTP_ENDPOIN
 
 The worker retains up to 24 recent messages with 8,192 UTF-8 bytes per message for display and 96 peaks per channel at 40 ms intervals. Clear the transcript after stopping or start a new session. The dictation draft stays independent. Reload clears the conversation. [Worker tests](../apps/desktop/native/src/live/realtime/tests.rs)
 
+### Inspect a slow or failed reply
+
+Open **Realtime → Monitor** before, during or after a session. The arrows select a recent turn. **Latest** follows new turns. The chart shows the longest measured stage, the current wait and the estimated interval between the end of detected speech and the first device submission. A plus sign marks an ongoing wait. A dash means no observation. The model and speaker start concurrently, so the bars can overlap. [Timing boundaries](LIVE.md#timing-a-reply)
+
+**Request context** shows the actual committed utterance, the selected protocol, model and origin, any system instruction added by the client, generated reply and text passed to speech synthesis after dictionary expansion. The HTTP adapters submit the current turn alone. Recognition hotwords stay local. The origin excludes paths, query strings and credentials. For a failed synthesis, check the segment number, text and numerical engine status when available. A symbols-only reply produces a silent turn and capture continues.
+
+The monitor retains ten turns in memory. Input, reply and speech previews are each capped at 4 KiB per turn. Clearing the transcript or starting a fresh session removes this view. The monitor uses no network requests of its own.
+
 ## Model settings
 
 Open **Model settings** in the Windows sidebar. Select a provider under Claude Code, Codex or Pi. Search by model name or ID. If a provider has no model list, enter the ID directly. Check the destination and API protocol, then choose **Use in Realtime**. Press **Start conversation** to begin. Realtime also offers **Configured provider** in the response mode menu.

@@ -23,6 +23,7 @@ pub struct Segment {
 pub struct Segmenter {
     max_chars: usize,
     max_wait_ms: u64,
+    early_start: bool,
     last_ms: u64,
     started_ms: u64,
     next_id: u64,
@@ -49,6 +50,7 @@ impl Segmenter {
         Ok(Self {
             max_chars,
             max_wait_ms,
+            early_start: false,
             last_ms: 0,
             started_ms: 0,
             next_id: 1,
@@ -59,6 +61,32 @@ impl Segmenter {
             code_delimiter: 0,
             ticks: 0,
         })
+    }
+
+    /// Reduce initial silence in live replies. Keep the usual 500 ms budget
+    /// for later segments and avoid cutting Latin words, numbers and code early.
+    pub fn live() -> Self {
+        Self {
+            early_start: true,
+            ..Self::default()
+        }
+    }
+
+    fn first_phrase_ready(&self, waited_ms: u64) -> bool {
+        self.early_start
+            && self.next_id == 1
+            && waited_ms >= 180
+            && self.code_delimiter == 0
+            && self.ticks == 0
+            && self
+                .pending
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .nth(7)
+                .is_some()
+            && self
+                .pending
+                .ends_with(|c: char| c.is_whitespace() || matches!(c, '\u{3400}'..='\u{9fff}'))
     }
 
     /// Accept the entire UTF-8 delta or leave state untouched. Send an empty
@@ -78,7 +106,10 @@ impl Segmenter {
         }
         self.last_ms = now_ms;
         let mut ready = Vec::new();
-        if !self.pending.is_empty() && now_ms - self.started_ms >= self.max_wait_ms {
+        let waited_ms = now_ms - self.started_ms;
+        if !self.pending.is_empty()
+            && (waited_ms >= self.max_wait_ms || self.first_phrase_ready(waited_ms))
+        {
             ready.extend(self.take(Boundary::Timeout));
         }
         for ch in delta.chars() {

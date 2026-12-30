@@ -176,7 +176,7 @@ pub fn run(args: Synthesize) -> Result<()> {
     let mut segments = segmenter.push(&text, 0)?;
     segments.extend(segmenter.finish());
     if segments.is_empty() {
-        return Err("provide nonempty --text".into());
+        return Err("provide --text containing pronounceable letters or numbers".into());
     }
     let mut file = args.output.as_deref().map(WaveOutput::new).transpose()?;
     #[cfg(all(

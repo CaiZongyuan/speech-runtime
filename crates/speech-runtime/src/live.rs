@@ -7,13 +7,13 @@ mod reply;
 mod tests;
 
 use crate::{
-    Event, RequestId, SpeechError,
+    Event, RequestId, SegmentId, SpeechError,
     asr::{AsrError, AsrEventKind, AsrSession},
     audio::{self, AudioError, AudioReport, EchoCanceller, RenderReference},
     duplex::DuplexError,
     reply::ReplyConfig,
     responder::{Responder, ResponseError},
-    tts::{GeneratedWord, TtsEngine, TtsError},
+    tts::{Boundary, GeneratedWord, TtsEngine, TtsError},
     turn::{Action, BLOCK_MS, Observation, voiced_16k},
     words::WordDelivery,
 };
@@ -77,10 +77,45 @@ pub struct Report {
     pub late_reference_blocks: u64,
 }
 
+/// Monotonic offsets from a committed reply. The model and output workers can overlap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "snake_case")
+)]
+pub enum Stage {
+    Worker,
+    OutputReady,
+    Request,
+    FirstText,
+    ResponseEnd,
+    SynthesisEnd,
+    FirstRender,
+    PlaybackEnd,
+}
+
 /// Ordered worker observations. Text is borrowed for this call only. A decision
 /// carries the current utterance, including provisional revisions. Only Respond
 /// commits it to a responder. Reply deltas are generated text, not render proof.
 pub enum LiveEvent<'a> {
+    Stage {
+        request: RequestId,
+        stage: Stage,
+        elapsed: Duration,
+    },
+    /// Exact segment after dictionary expansion. Keep it local and opt in to text logging.
+    Segment {
+        request: RequestId,
+        segment: SegmentId,
+        reason: Boundary,
+        text: &'a str,
+        elapsed: Duration,
+    },
+    /// The model ended its reply with no pronounceable segment.
+    NoSpeech {
+        request: RequestId,
+    },
     Recognition {
         at_ms: u64,
         update: &'a AsrEventKind,

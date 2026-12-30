@@ -37,6 +37,26 @@ The tracker holds at most 256 pending timings and retains no text. Word indices 
 
 `speech talk --mic` reports `generated_word` followed by `rendered_word` or `unconfirmed_word`. Join records by request, segment and index. `estimated_end_frame_24k` is a source-frame estimate derived from device submissions. Hardware buffering and acoustic propagation require separate measurements. Add `--show-text` to print recognition revisions and generated word text to stdout for this session. Treat redirected text as private. The policy trace always omits text.
 
+## Timing a reply
+
+The [SDK](../crates/speech-runtime/src/live.rs) emits ordered `Stage`, `Segment`, `FirstPcm` and `NoSpeech` observations. The CLI prints stage offsets and segment metadata for each request. Add `--show-text` to include recognition, generated words and the exact synthesis segment text. The policy replay trace stays text-free. The [desktop monitor](DESKTOP.md#inspect-a-slow-or-failed-reply) keeps previews only for the active session.
+
+| Measure | Boundary |
+| --- | --- |
+| Recognition and synthesis load | Elapsed time inside each model factory, on separate threads |
+| Speech span and first transcript | First post-AEC voiced block to the end of the last voiced block or the first nonempty utterance hypothesis, on the 10 ms input clock |
+| End-of-turn wait | End of the last voiced block to the decision block end, including the 160 ms EOU threshold or 650 ms silence fallback |
+| Queue and output | Commit to worker pickup, then pickup to output attachment |
+| First model text | Responder call to first nonempty text delta, including transport and any model-side delay |
+| Segmentation | Later of first text and output preparation to first synthesis request after dictionary expansion |
+| First TTS audio | First segment ready to first accepted PCM |
+| Output buffer | First PCM to first observed nonempty render receipt, sampled by the control worker |
+| Stream, synthesis window and playback | Request to responder return, first segment to synthesis completion including waits, and commit to player drain |
+
+Reply offsets use a monotonic clock from commit. The worker starts the responder concurrently with opening the speaker. The speech-end estimate adds the input-clock end-of-turn wait to the commit-to-render interval. Measurement uncertainty includes capture scheduling, render cursor sampling and resampling. Acoustic latency requires a separate measurement.
+
+While a live reply stream is open, `Segmenter::live` can emit its first phrase after 180 ms once eight alphanumeric characters have accumulated and the text ends at a Han character or whitespace outside code. The default 500 ms limit still applies to later or incomplete phrases. Punctuation and end-of-stream flush earlier. [Segmentation tests](../crates/speech-tts/tests/segment.rs)
+
 ## Record and replay turn observations
 
 Use a fresh file for each trace. Add `--trace target/turns.jsonl` to `speech duplex` for the deterministic scenario or `--turn-trace target/live-turns.jsonl` to `speech talk --mic` for an explicitly requested local session. Replay either file with `speech replay --trace <file> --policy fixed-vad-eou-v1`. These files contain 10 ms observations, the evidence category, the reply state visible at each decision and the expected actions. They omit utterance content and PCM. The replay checks time continuity, action equality and a final step count. The scheduler receipt trace uses the separate [v1 scheduler format](../benchmarks/README.md).

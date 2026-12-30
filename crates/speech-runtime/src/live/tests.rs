@@ -43,6 +43,9 @@ enum Seen {
     Word(WordDelivery),
     FirstPcm(RequestId),
     Delta(String),
+    Stage(Stage),
+    NoSpeech,
+    Segment(String),
 }
 
 fn first_reply<S: SinkControl>() -> (Control<'static, S>, Job, Receiver<Job>, Receiver<Seen>) {
@@ -63,6 +66,9 @@ fn first_reply<S: SinkControl>() -> (Control<'static, S>, Job, Receiver<Job>, Re
             LiveEvent::Delivery { word, .. } => Seen::Word(word),
             LiveEvent::FirstPcm { request, .. } => Seen::FirstPcm(request),
             LiveEvent::Delta { text, .. } => Seen::Delta(text.to_owned()),
+            LiveEvent::Stage { stage, .. } => Seen::Stage(stage),
+            LiveEvent::NoSpeech { .. } => Seen::NoSpeech,
+            LiveEvent::Segment { text, .. } => Seen::Segment(text.to_owned()),
             _ => return Ok(()),
         };
         trace.try_send(seen).map_err(|_| SpeechError::Backpressure)
@@ -86,7 +92,7 @@ fn live_backchannel_and_barge_in_with_delayed_engine_release() {
     let sink = Sink::default();
     let (mut state, first, jobs, events) = first_reply();
     let id = first.ticket.id();
-    state.attach(&first.ticket, &sink);
+    state.attach(&first, &sink);
     for (part, index, end_s) in [(1, 0, 0.003), (2, 0, 0.0025), (2, 1, 0.010)] {
         state
             .generated(&GeneratedWord {
@@ -151,6 +157,13 @@ fn live_backchannel_and_barge_in_with_delayed_engine_release() {
     assert!(!first.ticket.is_released());
     assert!(jobs.try_recv().is_err());
     let trace: Vec<_> = events.try_iter().collect();
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|e| **e == Seen::Stage(Stage::FirstRender))
+            .count(),
+        1
+    );
     let words: Vec<_> = trace
         .iter()
         .filter_map(|event| match event {
@@ -192,7 +205,7 @@ fn stop_while_paused_reports_an_unconfirmed_output_fault_after_release() {
             .observe(t * 10, true, Evidence::None, false, "")
             .unwrap();
     }
-    state.attach(&job.ticket, &sink);
+    state.attach(&job, &sink);
     assert!(sink.paused.get());
     state.reserve(job.ticket.id(), SegmentId(1), 240).unwrap();
     state.release(job.ticket.id()).unwrap();
@@ -287,6 +300,74 @@ fn config(dictionary: &Dictionary) -> Config<'_> {
 }
 
 #[test]
+#[ignore = "wall clock latency probe, run on an idle host"]
+fn first_speakable_phrase_does_not_wait_half_a_second_for_punctuation() {
+    let dictionary = Dictionary::default();
+    let (state, job, _jobs, _events) = first_reply();
+    let control = Mutex::new(state);
+    let (send, receive) = sync_channel(1);
+    send.send("这是一个没有标点的完整短句".into()).unwrap();
+    let (finished, done) = sync_channel(1);
+    let release = thread::spawn(move || {
+        let _ = done.recv_timeout(Duration::from_secs(2));
+        drop(send);
+    });
+    let start = Instant::now();
+    let mut first = None;
+    reply::synthesize(
+        &config(&dictionary).reply,
+        &mut FakeVoice,
+        &job,
+        &control,
+        &receive,
+        |event| {
+            if matches!(event, TtsEvent::Pcm(_)) {
+                first.get_or_insert_with(|| start.elapsed());
+                let _ = finished.try_send(());
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    release.join().unwrap();
+    let elapsed = first.expect("missing speech");
+    println!("first PCM after {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_millis(400),
+        "first PCM after {elapsed:?}"
+    );
+}
+
+#[test]
+fn silent_reply_ends_only_the_current_turn_and_never_calls_the_engine() {
+    let dictionary = Dictionary::default();
+    let (state, job, _jobs, events) = first_reply();
+    let control = Mutex::new(state);
+    reply::stream(
+        &job,
+        &mut MockResponder("😊！".into()),
+        &control,
+        |deltas| {
+            reply::synthesize(
+                &config(&dictionary).reply,
+                &mut FakeVoice,
+                &job,
+                &control,
+                deltas,
+                |_| panic!("symbol reached synthesis"),
+            )
+        },
+    )
+    .unwrap();
+    let trace = events.try_iter().collect::<Vec<_>>();
+    assert!(trace.contains(&Seen::NoSpeech));
+    assert!(!trace.contains(&Seen::Stage(Stage::FirstRender)));
+    let mut state = control.lock().unwrap();
+    state.release(job.ticket.id()).unwrap();
+    assert!(state.idle() && !state.stopped());
+}
+
+#[test]
 fn streams_a_segmented_mock_without_devices() {
     let dictionary = Dictionary::default();
     let (state, job, _jobs, _events) = first_reply();
@@ -301,7 +382,8 @@ fn streams_a_segmented_mock_without_devices() {
             reply::synthesize(
                 &config(&dictionary).reply,
                 &mut FakeVoice,
-                &job.ticket,
+                &job,
+                &control,
                 deltas,
                 |event| {
                     match event {
@@ -455,7 +537,8 @@ fn echo_preserves_the_utterance_and_applies_scoped_pronunciation_only_to_speech(
         reply::synthesize(
             &config(&dictionary).reply,
             &mut FakeVoice,
-            &job.ticket,
+            &job,
+            &control,
             deltas,
             |event| {
                 if let TtsEvent::Word(word) = event {
@@ -467,7 +550,17 @@ fn echo_preserves_the_utterance_and_applies_scoped_pronunciation_only_to_speech(
     })
     .unwrap();
     assert_eq!(spoken, "one");
-    assert!(events.try_iter().any(|e| e == Seen::Delta("first".into())));
+    let seen = events.try_iter().collect::<Vec<_>>();
+    assert!(seen.contains(&Seen::Delta("first".into())));
+    assert!(seen.contains(&Seen::Segment("one".into())));
+    for stage in [
+        Stage::Request,
+        Stage::FirstText,
+        Stage::ResponseEnd,
+        Stage::SynthesisEnd,
+    ] {
+        assert_eq!(seen.iter().filter(|e| **e == Seen::Stage(stage)).count(), 1);
+    }
     control.lock().unwrap().release(job.ticket.id()).unwrap();
 }
 

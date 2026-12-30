@@ -14,6 +14,11 @@ pub enum HttpProtocol {
 }
 
 impl HttpProtocol {
+    /// System instruction included in this transport's text request, when present.
+    pub fn instructions(self) -> Option<&'static str> {
+        (self == Self::Responses).then_some("Reply in plain text.")
+    }
+
     fn request(self, model: &str, input: &str) -> Value {
         match self {
             Self::ChatCompletions => json!({
@@ -25,7 +30,7 @@ impl HttpProtocol {
                 "model": model,
                 "stream": true,
                 "store": false,
-                "instructions": "Reply in plain text.",
+                "instructions": self.instructions(),
                 "input": [{"role": "user", "content": [{"type": "input_text", "text": input}]}],
             }),
             Self::AnthropicMessages => json!({
@@ -48,6 +53,19 @@ pub struct HttpResponder {
 }
 
 impl HttpResponder {
+    pub fn protocol(&self) -> HttpProtocol {
+        self.protocol
+    }
+
+    /// Display the destination without the request path, query or credentials.
+    pub fn origin(&self) -> String {
+        format!(
+            "{}://{}",
+            self.endpoint.scheme_str().unwrap_or_default(),
+            self.endpoint.authority().expect("validated HTTP authority")
+        )
+    }
+
     /// Use Chat Completions with an optional bearer token.
     pub fn new(
         endpoint: &str,

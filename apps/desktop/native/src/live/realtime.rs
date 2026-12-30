@@ -11,9 +11,17 @@ use speech_runtime::{
     responder::{EchoResponder, HttpResponder, MockResponder, Responder},
     turn::{Action, BLOCK_MS},
 };
-use std::{collections::VecDeque, env, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::VecDeque,
+    env,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
-#[derive(Default, Deserialize)]
+mod monitor;
+use monitor::{Monitor, ReplyContext};
+
+#[derive(Default, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Mode {
     #[default]
@@ -51,15 +59,31 @@ fn api_key(endpoint: &str, read: impl Fn(&str) -> Option<String>) -> Option<Stri
     read("SPEECH_HTTP_API_KEY").filter(|key| !key.is_empty())
 }
 
+struct Selected {
+    client: Box<dyn Responder + Send>,
+    context: ReplyContext,
+}
+
 impl Options {
-    fn responder(&self, catalog: &super::providers::Catalog) -> Result<Box<dyn Responder + Send>> {
+    fn responder(&self, catalog: &super::providers::Catalog) -> Result<Selected> {
+        let http = |client: HttpResponder| {
+            let mut context = ReplyContext::new(self);
+            context.set_http(&client);
+            Ok(Selected {
+                client: Box::new(client),
+                context,
+            })
+        };
         match self.responder {
-            Mode::Echo => Ok(Box::new(EchoResponder)),
+            Mode::Echo => Ok(Selected {
+                client: Box::new(EchoResponder),
+                context: ReplyContext::new(self),
+            }),
             Mode::Provider => {
                 if !self.endpoint.is_empty() || !self.reply.is_empty() {
                     return Err("provider");
                 }
-                Ok(Box::new(catalog.responder(&self.provider, &self.model)?))
+                http(catalog.responder(&self.provider, &self.model)?)
             }
             Mode::Fixed => {
                 if self.reply.trim().is_empty()
@@ -68,7 +92,10 @@ impl Options {
                 {
                     return Err("text");
                 }
-                Ok(Box::new(MockResponder(self.reply.clone())))
+                Ok(Selected {
+                    client: Box::new(MockResponder(self.reply.clone())),
+                    context: ReplyContext::new(self),
+                })
             }
             Mode::Http => {
                 if self.endpoint.len() > 4096
@@ -82,7 +109,7 @@ impl Options {
                 let client =
                     HttpResponder::new(&self.endpoint, &self.model, key, Duration::from_secs(30))
                         .map_err(|_| "responder")?;
-                Ok(Box::new(client))
+                http(client)
             }
         }
     }
@@ -96,7 +123,7 @@ impl Options {
         }
         let device = host.device(self.device, true)?;
         let output = host.device(self.output_device, false)?;
-        let responder = self.responder(&host.providers)?;
+        let Selected { client, context } = self.responder(&host.providers)?;
         let speech_language = self.speech_language;
         host.start(id, move |control| {
             {
@@ -104,11 +131,21 @@ impl Options {
                 if control.stopping() {
                     return Ok(Output::Stopped);
                 }
-                progress.realtime = Some(Snapshot::default());
+                progress.realtime = Some(Snapshot {
+                    monitor: Monitor::new(context),
+                    ..Snapshot::default()
+                });
             }
             let dictionary = self.terms.load()?;
             let project = self.terms.project.as_deref();
             let session = recognition::config(&dictionary, project)?;
+            if let Some(snapshot) = &mut control.progress.lock().map_err(|_| "worker")?.realtime {
+                snapshot
+                    .monitor
+                    .context
+                    .hotwords
+                    .clone_from(&session.hotwords);
+            }
             let config = live::Config {
                 duration: Duration::from_secs(3600),
                 device: device.as_deref(),
@@ -125,20 +162,31 @@ impl Options {
             let result = live::run(
                 config,
                 || {
-                    let engine =
-                        recognition::model(language).map_err(|e| Error::AsrSetup(e.into()))?;
-                    engine
-                        .create_session(session)
-                        .map_err(|_| Error::AsrSetup("asr_model".into()))
+                    setup_time(control, true, || {
+                        let engine =
+                            recognition::model(language).map_err(|e| Error::AsrSetup(e.into()))?;
+                        engine
+                            .create_session(session)
+                            .map_err(|_| Error::AsrSetup("asr_model".into()))
+                    })
                 },
-                || synthesis::open(&speech_language).map_err(|e| Error::TtsSetup(e.into())),
-                responder,
+                || {
+                    setup_time(control, false, || {
+                        synthesis::open(&speech_language).map_err(|e| Error::TtsSetup(e.into()))
+                    })
+                },
+                client,
                 || control.stopping() || control.disconnected(),
                 |event| publish(control, event),
             );
             let mut progress = control.progress.lock().map_err(|_| "worker")?;
             progress.listening = false;
             if let Some(snapshot) = &mut progress.realtime {
+                if let Err(error) = &result
+                    && !control.stopping()
+                {
+                    snapshot.monitor.fail(error);
+                }
                 snapshot.finish();
             }
             match result {
@@ -148,19 +196,39 @@ impl Options {
                 Err(Error::AsrSetup(_) | Error::TtsSetup(_)) if control.stopping() => {
                     Ok(Output::Stopped)
                 }
-                Err(error) => Err(fault(error)),
+                Err(error) => Err(fault(&error)),
             }
         })
     }
 }
 
-fn fault(error: Error) -> &'static str {
+fn setup_time<T>(
+    control: &Control,
+    asr: bool,
+    load: impl FnOnce() -> live::Result<T>,
+) -> live::Result<T> {
+    let start = Instant::now();
+    let result = load();
+    let elapsed = start.elapsed().as_millis() as u64;
+    if let Ok(mut progress) = control.progress.lock()
+        && let Some(snapshot) = &mut progress.realtime
+    {
+        if asr {
+            snapshot.monitor.asr_load_ms = Some(elapsed);
+        } else {
+            snapshot.monitor.tts_load_ms = Some(elapsed);
+        }
+    }
+    result
+}
+
+fn fault(error: &Error) -> &'static str {
     match error {
         Error::AsrSetup(_) => "asr_model",
         Error::TtsSetup(reason) if reason == "language" => "language",
         Error::TtsSetup(_) => "tts_model",
         Error::Asr(_) => "asr",
-        Error::Tts(_) => "tts",
+        Error::Tts(error) => synthesis::fault(*error),
         Error::Responder(_) => "responder",
         Error::InputPressure(_) => "pressure",
         Error::Audio(AudioError::Overrun { .. }) => "overrun",
@@ -238,6 +306,7 @@ impl Message {
 
 #[derive(Clone, Default, Serialize)]
 pub(super) struct Snapshot {
+    monitor: Monitor,
     phase: Phase,
     elapsed_ms: u64,
     turns: u64,
@@ -255,6 +324,10 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn refresh_clock(&mut self) {
+        self.monitor.tick();
+    }
+
     fn levels(&mut self, input: f32, output: f32) {
         if self.phase == Phase::Preparing {
             self.phase = Phase::Listening;
@@ -359,6 +432,7 @@ impl Snapshot {
     }
 
     fn update(&mut self, event: LiveEvent<'_>) {
+        self.monitor.observe(&event);
         match event {
             LiveEvent::Levels { input, output } => self.levels(input, output),
             LiveEvent::Decision {
@@ -396,6 +470,7 @@ impl Snapshot {
     }
 
     fn finish(&mut self) {
+        self.monitor.stop();
         self.end_reply(State::Interrupted);
         for message in &mut self.messages {
             if message.state == State::Partial {

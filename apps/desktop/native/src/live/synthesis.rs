@@ -53,7 +53,7 @@ pub(super) fn run(
     let mut segments = segmenter.push(&spoken, 0).map_err(|_| "text")?;
     segments.extend(segmenter.finish());
     if segments.is_empty() {
-        return Err("text");
+        return Err("tts_empty");
     }
     if control.stopping() || control.disconnected() {
         return Ok(Output::Stopped);
@@ -78,10 +78,27 @@ pub(super) fn run(
     let report = player.finish().map_err(|_| "device")?;
     match result {
         Err(TtsError::Cancelled) | Ok(()) if report.stats.cancelled => Ok(Output::Stopped),
-        Err(TtsError::Sink) => Err("device"),
-        Err(_) => Err("tts"),
-        Ok(()) if report.wav_frames == 0 => Err("tts"),
+        Err(error) => Err(fault(error)),
+        Ok(()) if report.wav_frames == 0 => Err("tts_empty"),
         Ok(()) => Ok(Output::Finished),
+    }
+}
+
+pub(super) fn fault(error: TtsError) -> &'static str {
+    match error {
+        TtsError::Truncated | TtsError::InputTooLarge => "tts_truncated",
+        TtsError::Native { status: 1, .. } | TtsError::InvalidInput(_) => "tts_input",
+        TtsError::Native { status: 2..=4, .. }
+        | TtsError::Library
+        | TtsError::VoiceMismatch
+        | TtsError::AbiMismatch => "tts_model",
+        TtsError::Native { status: 5, .. } | TtsError::UnsupportedLanguage => "language",
+        TtsError::Native { status: 6, .. } => "tts_memory",
+        TtsError::InvalidOutput("empty audio") => "tts_empty",
+        TtsError::InvalidOutput(_) => "tts_output",
+        TtsError::Backpressure => "pressure",
+        TtsError::Sink => "device",
+        _ => "tts",
     }
 }
 
