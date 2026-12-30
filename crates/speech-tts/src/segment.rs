@@ -18,9 +18,12 @@ pub struct Segment {
 
 /// Construct one per generation. The caller supplies monotonic milliseconds.
 /// A hard length or waiting limit can force a split even inside a code span.
+/// Only segments containing a Unicode alphanumeric character receive an ID
+/// and reach synthesis. Symbols within those segments are preserved.
 pub struct Segmenter {
     max_chars: usize,
     max_wait_ms: u64,
+    early_start: bool,
     last_ms: u64,
     started_ms: u64,
     next_id: u64,
@@ -47,6 +50,7 @@ impl Segmenter {
         Ok(Self {
             max_chars,
             max_wait_ms,
+            early_start: false,
             last_ms: 0,
             started_ms: 0,
             next_id: 1,
@@ -57,6 +61,32 @@ impl Segmenter {
             code_delimiter: 0,
             ticks: 0,
         })
+    }
+
+    /// Reduce initial silence in live replies. Keep the usual 500 ms budget
+    /// for later segments and avoid cutting Latin words, numbers and code early.
+    pub fn live() -> Self {
+        Self {
+            early_start: true,
+            ..Self::default()
+        }
+    }
+
+    fn first_phrase_ready(&self, waited_ms: u64) -> bool {
+        self.early_start
+            && self.next_id == 1
+            && waited_ms >= 180
+            && self.code_delimiter == 0
+            && self.ticks == 0
+            && self
+                .pending
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .nth(7)
+                .is_some()
+            && self
+                .pending
+                .ends_with(|c: char| c.is_whitespace() || matches!(c, '\u{3400}'..='\u{9fff}'))
     }
 
     /// Accept the entire UTF-8 delta or leave state untouched. Send an empty
@@ -76,8 +106,11 @@ impl Segmenter {
         }
         self.last_ms = now_ms;
         let mut ready = Vec::new();
-        if !self.pending.is_empty() && now_ms - self.started_ms >= self.max_wait_ms {
-            ready.push(self.take(Boundary::Timeout));
+        let waited_ms = now_ms - self.started_ms;
+        if !self.pending.is_empty()
+            && (waited_ms >= self.max_wait_ms || self.first_phrase_ready(waited_ms))
+        {
+            ready.extend(self.take(Boundary::Timeout));
         }
         for ch in delta.chars() {
             // Resolve a run of backticks only once its width is known, even
@@ -93,16 +126,16 @@ impl Segmenter {
             if self.code_delimiter == 0
                 && let Some(reason) = before(&self.pending, ch)
             {
-                ready.push(self.take(reason));
+                ready.extend(self.take(reason));
             }
             if self.chars == self.max_chars {
                 if self.preferred_split != 0 && !ch.is_whitespace() {
                     let suffix = self.pending.split_off(self.preferred_split);
-                    ready.push(self.take(Boundary::Length));
+                    ready.extend(self.take(Boundary::Length));
                     self.pending = suffix.trim_start().to_owned();
                     self.chars = self.pending.chars().count();
                 } else {
-                    ready.push(self.take(Boundary::Length));
+                    ready.extend(self.take(Boundary::Length));
                 }
             }
             if self.pending.is_empty() {
@@ -121,9 +154,9 @@ impl Segmenter {
             } else if self.code_delimiter == 0 {
                 match ch {
                     '。' | '！' | '？' | '!' | '?' | '\n' | '\r' => {
-                        ready.push(self.take(Boundary::Sentence))
+                        ready.extend(self.take(Boundary::Sentence))
                     }
-                    '，' | '；' | '：' | ';' => ready.push(self.take(Boundary::Phrase)),
+                    '，' | '；' | '：' | ';' => ready.extend(self.take(Boundary::Phrase)),
                     _ => {}
                 }
             }
@@ -134,17 +167,24 @@ impl Segmenter {
     /// End this generation and return the pending tail at most once.
     pub fn finish(&mut self) -> Option<Segment> {
         self.finished = true;
-        (!self.pending.is_empty()).then(|| self.take(Boundary::End))
+        self.take(Boundary::End)
     }
 
-    fn take(&mut self, reason: Boundary) -> Segment {
-        let id = SegmentId(self.next_id);
-        self.next_id += 1;
-        let text = self.pending.trim_end().to_owned();
+    fn take(&mut self, reason: Boundary) -> Option<Segment> {
+        let text = self.pending.trim_end();
+        let segment = text.chars().any(char::is_alphanumeric).then(|| {
+            let id = SegmentId(self.next_id);
+            self.next_id += 1;
+            Segment {
+                id,
+                text: text.to_owned(),
+                reason,
+            }
+        });
         self.pending.clear();
         self.chars = 0;
         self.preferred_split = 0;
-        Segment { id, text, reason }
+        segment
     }
 }
 

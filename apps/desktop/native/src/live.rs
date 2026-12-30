@@ -329,7 +329,8 @@ impl Host {
         let mut result = json!({
             "job": id, "done": finished, "listening": listening, "jsonl": jsonl, "levels": levels,
         });
-        if let Some(snapshot) = realtime {
+        if let Some(mut snapshot) = realtime {
+            snapshot.refresh_clock();
             result["realtime"] = json!(snapshot);
         }
         #[cfg(all(windows, feature = "push-to-talk"))]

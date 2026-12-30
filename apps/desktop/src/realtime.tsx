@@ -3,8 +3,9 @@ import { Field, FieldLabel } from "@ui-sdk/react/field"
 import { Input } from "@ui-sdk/react/input"
 import { Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@ui-sdk/react/select"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs"
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch"
 import {
-  AudioLines, Boxes, ChevronDown, Clock3, Cloud, MessageSquareText, Mic, Repeat2, SlidersHorizontal,
+  Activity, AudioLines, Boxes, ChevronDown, Clock3, Cloud, MessageSquareText, Mic, Repeat2, SlidersHorizontal,
   Square, TextQuote, Trash2, Volume2,
 } from "lucide-react"
 import { Button } from "./components/ui/button"
@@ -13,6 +14,7 @@ import type { RealtimeSnapshot } from "./native"
 import { Device, RecognitionLanguage, RefreshDevices, SpeechLanguage, type SpeechProps } from "./speech-controls"
 import { VoiceOrb } from "./voice-orb"
 import { ProviderPicker } from "./model-settings"
+import { ContextPanel, TimingPanel } from "./monitor"
 
 function validEndpoint(value: string) {
   try {
@@ -31,6 +33,8 @@ function ReplySettings({ native, t, disabled }: Pick<SpeechProps, "native" | "t"
   const ModeIcon = { echo: Repeat2, fixed: TextQuote, http: Cloud, provider: Boxes }[responder]
   const items = modes.map(value => ({ value, label: value === "provider" ? t.models.mode : t.live[value] }))
   const hint = { echo: t.live.echoHint, fixed: t.live.fixedHint, http: t.live.httpHint, provider: t.models.send }[responder]
+  const modelId = responder === "provider" ? native.selection.model : model.trim()
+  const glm = ["glm-5.3-flash", "glm-5.3", "glm-5.4"].includes(modelId.split("/").at(-1)?.toLowerCase() ?? "")
   return (
     <section className="reply-settings">
       <Select items={items} value={responder} disabled={disabled}
@@ -68,6 +72,20 @@ function ReplySettings({ native, t, disabled }: Pick<SpeechProps, "native" | "t"
             autoComplete="off" spellCheck={false} disabled={disabled} maxLength={256} />
         </Field>
       </>}
+      {(responder === "provider" || responder === "http") && <div className="reply-policy">
+        <label>
+          <span>{t.monitor.voice}</span>
+          <Switch aria-label={t.monitor.voice} checked={options.voiceMode} disabled={disabled}
+            onCheckedChange={voiceMode => setOptions(current => ({ ...current, voiceMode }))}><SwitchThumb /></Switch>
+        </label>
+        <p>{options.voiceMode ? (glm ? t.monitor.glm : t.monitor.concise) : t.monitor.providerDefault}</p>
+        <label>
+          <span>{t.monitor.remember}</span>
+          <Switch aria-label={t.monitor.remember} checked={options.rememberTurns} disabled={disabled}
+            onCheckedChange={rememberTurns => setOptions(current => ({ ...current, rememberTurns }))}><SwitchThumb /></Switch>
+        </label>
+        <p>{t.monitor.rememberHint}</p>
+      </div>}
     </section>
   )
 }
@@ -149,6 +167,8 @@ function Meter({ label, levels, output = false }: { label: string; levels: numbe
 function stageLabel(t: SpeechProps["t"], active: boolean, snapshot?: RealtimeSnapshot) {
   if (!active) return snapshot ? t.live.ended : t.live.ready
   if (!snapshot || snapshot.phase === "preparing") return t.preparing
+  const timing = snapshot.monitor?.turns.at(-1)?.offsets
+  if (snapshot.phase === "thinking" && timing?.first_reasoning != null && timing.first_text == null) return t.monitor.reasoning
   return t.live[snapshot.phase]
 }
 
@@ -157,6 +177,11 @@ export function Realtime(props: SpeechProps) {
   const { operation, options, conversation, liveError: error } = native
   const active = operation?.type === "realtime"
   const [panel, setPanel] = useState(active ? "transcript" : "config")
+  const [selectedTurn, selectTurn] = useState<number>()
+  const inspecting = panel === "monitor"
+  const monitor = conversation?.monitor
+  const lastTurn = monitor?.turns.at(-1)
+  const turn = monitor?.turns.find(item => item.number === selectedTurn) ?? lastTurn
   const input = active ? conversation?.input_levels ?? [] : []
   const output = active ? conversation?.output_levels ?? [] : []
   const label = operation?.stopping && active ? t.stopping : stageLabel(t, active, conversation)
@@ -176,46 +201,59 @@ export function Realtime(props: SpeechProps) {
 
   const job = active ? operation.job : undefined
   useEffect(() => {
-    if (job) setPanel("transcript")
+    if (job) {
+      selectTurn(undefined)
+      setPanel(current => current === "monitor" ? current : "transcript")
+    }
   }, [job])
   useEffect(() => {
-    if (error) setPanel("config")
-  }, [error])
+    if (error) {
+      selectTurn(undefined)
+      setPanel(lastTurn?.fault ? "monitor" : "config")
+    }
+  }, [error, lastTurn?.fault])
+
+  const callControl = active ? (
+    <Button className="call-button stop" disabled={operation.stopping} onClick={native.stop}>
+      <Square fill="currentColor" />{t.live.end}
+    </Button>
+  ) : (
+    <Button className="call-button" onClick={start} disabled={!!operation || blocked || !window.nsh}
+      data-agent-confirm={options.responder === "provider" ? t.models.send : options.responder === "http" ? t.live.httpHint : startLabel}>
+      <Mic />{startLabel}
+    </Button>
+  )
 
   return <>
-    <article className="live-room" data-phase={active ? conversation?.phase ?? "preparing" : "idle"}>
+    <article className="live-room" data-inspecting={inspecting} data-phase={active ? conversation?.phase ?? "preparing" : "idle"}>
       <div className="line room-title">
         <h1>{t.live.title}</h1>
-        {options.responder === "http" && <span className="network-mode"><Cloud />{t.live.http}</span>}
-        {options.responder === "provider" && native.selected.ready && (
+        {inspecting && <small role="status">{label}</small>}
+        {!inspecting && options.responder === "http" && <span className="network-mode"><Cloud />{t.live.http}</span>}
+        {!inspecting && options.responder === "provider" && native.selected.ready && (
           <span className="network-mode" title={native.selected.provider?.origin}>
             <Boxes /><span className="truncate">{native.selection.model}</span>
           </span>
         )}
         <div className="timer" aria-label={t.live.time}><Clock3 />{duration(conversation?.elapsed_ms ?? 0)}</div>
+        {inspecting && callControl}
       </div>
-      <div className="voice-stage">
+      {inspecting ? (
+        <TimingPanel t={t} data={monitor} turn={turn} select={selectTurn} />
+      ) : <div className="voice-stage">
         <VoiceOrb level={Math.max(0, ...input.slice(-2), ...output.slice(-2))} />
         <h2 role="status">{label}</h2>
         {error ? <p role="alert">{t.faults[error]}</p> : (
-          <p className="caption">{window.nsh ? caption || t.live.hint : t.live.desktop}</p>
+          <p className="caption">{!window.nsh ? t.live.desktop : lastTurn?.status === "silent" && !active ? t.monitor.silent : caption || t.live.hint}</p>
         )}
-        {active ? (
-          <Button className="call-button stop" disabled={operation.stopping} onClick={native.stop}>
-            <Square fill="currentColor" />{t.live.end}
-          </Button>
-        ) : (
-          <Button className="call-button" onClick={start} disabled={!!operation || blocked || !window.nsh}
-            data-agent-confirm={options.responder === "provider" ? t.models.send : options.responder === "http" ? t.live.httpHint : startLabel}>
-            <Mic />{startLabel}
-          </Button>
-        )}
-      </div>
+        {callControl}
+      </div>}
       <div className="live-readout">
-        {conversation && <dl className="live-stats">
+        {conversation && !inspecting && <dl className="live-stats">
           <div><dt>{t.live.turns}</dt><dd>{conversation.turns}</dd></div>
           <div><dt>{t.live.cuts}</dt><dd>{conversation.interruptions}</dd></div>
           <div title={t.live.delayHint}><dt>{t.live.delay}</dt><dd>{conversation.first_pcm_ms === null ? "—" : Math.round(conversation.first_pcm_ms) + " ms"}</dd></div>
+          {lastTurn?.status === "silent" && <div><dt>{t.monitor.silent}</dt></div>}
         </dl>}
         <div className="meter-pair">
           <Meter label={t.currentLevel} levels={input} />
@@ -228,9 +266,11 @@ export function Realtime(props: SpeechProps) {
         <TabsList aria-label={t.live.title}>
           <TabsTab value="config"><SlidersHorizontal />{t.live.config}</TabsTab>
           <TabsTab value="transcript"><MessageSquareText />{t.live.history}</TabsTab>
+          <TabsTab value="monitor"><Activity />{t.monitor.title}</TabsTab>
         </TabsList>
         <TabsPanel value="config"><ConversationSettings {...props} /></TabsPanel>
         <TabsPanel value="transcript"><Transcript native={native} t={t} /></TabsPanel>
+        <TabsPanel value="monitor"><ContextPanel t={t} data={monitor} turn={turn} mode={options.responder} /></TabsPanel>
       </Tabs>
     </aside>
   </>

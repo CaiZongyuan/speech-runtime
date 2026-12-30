@@ -1,9 +1,11 @@
-use super::{Emit, Responder, ResponseError};
+use super::{Emit, Exchange, Responder, ResponseError, ResponseProgress};
 use crate::Ticket;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 use ureq::http::{HeaderMap, HeaderName, HeaderValue, Uri};
+
+mod transport;
 
 /// Request body and server-sent event format for a text-only endpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,6 +16,11 @@ pub enum HttpProtocol {
 }
 
 impl HttpProtocol {
+    /// System instruction included in this transport's text request, when present.
+    pub fn instructions(self) -> Option<&'static str> {
+        (self == Self::Responses).then_some("Reply in plain text.")
+    }
+
     fn request(self, model: &str, input: &str) -> Value {
         match self {
             Self::ChatCompletions => json!({
@@ -25,7 +32,7 @@ impl HttpProtocol {
                 "model": model,
                 "stream": true,
                 "store": false,
-                "instructions": "Reply in plain text.",
+                "instructions": self.instructions(),
                 "input": [{"role": "user", "content": [{"type": "input_text", "text": input}]}],
             }),
             Self::AnthropicMessages => json!({
@@ -44,10 +51,97 @@ pub struct HttpResponder {
     model: String,
     protocol: HttpProtocol,
     headers: HeaderMap,
+    voice: bool,
+    history: Option<Vec<Exchange>>,
     agent: ureq::Agent,
+    cancellation: transport::Cancellation,
 }
 
 impl HttpResponder {
+    /// Retain at most three completed exchanges, scoped to this instance.
+    pub fn with_history(mut self, enabled: bool) -> Self {
+        self.history = enabled.then(Vec::new);
+        self
+    }
+
+    /// Opt in to concise speech and a low effort request for compatible GLM routes.
+    pub fn with_voice_mode(mut self, enabled: bool) -> Self {
+        self.voice = enabled;
+        self
+    }
+
+    pub fn instructions(&self) -> Option<&'static str> {
+        if self.voice {
+            Some(
+                "Reply in the user's language in one or two short, natural spoken sentences unless more detail is requested. Use plain text without Markdown or emoji.",
+            )
+        } else {
+            self.protocol.instructions()
+        }
+    }
+
+    pub fn requested_effort(&self) -> Option<&'static str> {
+        let model = self.model.rsplit('/').next()?.to_ascii_lowercase();
+        (self.voice && matches!(model.as_str(), "glm-5.3-flash" | "glm-5.3" | "glm-5.4"))
+            .then_some("low")
+    }
+
+    fn body(&self, input: &str) -> Value {
+        let mut body = self.protocol.request(&self.model, input);
+        if let Some(text) = self.instructions() {
+            match self.protocol {
+                HttpProtocol::ChatCompletions => {
+                    body["messages"] = json!([{"role":"system", "content":text}, {"role":"user", "content":input}]);
+                }
+                HttpProtocol::Responses => body["instructions"] = json!(text),
+                HttpProtocol::AnthropicMessages => body["system"] = json!(text),
+            }
+        }
+        if let Some(history) = &self.history
+            && !history.is_empty()
+        {
+            let key = if self.protocol == HttpProtocol::Responses {
+                "input"
+            } else {
+                "messages"
+            };
+            let messages = body[key]
+                .as_array_mut()
+                .expect("structured conversation request");
+            let current = messages.len() - 1;
+            messages.splice(
+                current..current,
+                history.iter().flat_map(|exchange| {
+                    [
+                        json!({"role":"user", "content":exchange.user}),
+                        json!({"role":"assistant", "content":exchange.assistant}),
+                    ]
+                }),
+            );
+        }
+        if let Some(effort) = self.requested_effort() {
+            match self.protocol {
+                HttpProtocol::ChatCompletions => body["reasoning_effort"] = json!(effort),
+                HttpProtocol::Responses => body["reasoning"] = json!({"effort":effort}),
+                HttpProtocol::AnthropicMessages => body["output_config"] = json!({"effort":effort}),
+            }
+        }
+        body
+    }
+
+    pub fn protocol(&self) -> HttpProtocol {
+        self.protocol
+    }
+
+    /// Display the destination without the request path, query or credentials.
+    pub fn origin(&self) -> String {
+        format!(
+            "{}://{}",
+            self.endpoint.scheme_str().unwrap_or_default(),
+            self.endpoint.authority().expect("validated HTTP authority")
+        )
+    }
+
     /// Use Chat Completions with an optional bearer token.
     pub fn new(
         endpoint: &str,
@@ -125,13 +219,16 @@ impl HttpResponder {
             // even when the host has a process-wide HTTP proxy configured.
             config = config.proxy(None);
         }
-        let agent = config.build().into();
+        let (agent, cancellation) = transport::agent(config.build());
         Ok(Self {
             endpoint,
             model: model.to_owned(),
             protocol,
             headers,
+            voice: false,
+            history: None,
             agent,
+            cancellation,
         })
     }
 }
@@ -181,15 +278,48 @@ fn provider_headers(headers: Vec<(String, String)>) -> Result<HeaderMap, Respons
 }
 
 impl Responder for HttpResponder {
+    fn history(&self) -> Option<&[Exchange]> {
+        self.history.as_deref()
+    }
+
+    fn record_playout(&mut self, turn: Exchange) {
+        let Some(history) = &mut self.history else {
+            return;
+        };
+        if turn.user.len() > Exchange::MAX_BYTES
+            || turn.assistant.len() > Exchange::MAX_BYTES
+            || turn.user.trim().is_empty()
+            || turn.assistant.trim().is_empty()
+        {
+            return;
+        }
+        if history.len() == 3 {
+            history.remove(0);
+        }
+        history.push(turn);
+    }
+
     fn stream(
         &mut self,
         ticket: &Ticket,
         input: &str,
         emit: &mut Emit<'_>,
     ) -> Result<(), ResponseError> {
+        self.stream_observed(ticket, input, emit, &mut |_| {})
+    }
+
+    fn stream_observed(
+        &mut self,
+        ticket: &Ticket,
+        input: &str,
+        emit: &mut Emit<'_>,
+        progress: &mut dyn FnMut(ResponseProgress),
+    ) -> Result<(), ResponseError> {
         if ticket.is_cancelled() {
             return Err(ResponseError::Cancelled);
         }
+        let body = self.body(input);
+        let _active = self.cancellation.bind(ticket);
         let mut req = self
             .agent
             .post(self.endpoint.clone())
@@ -197,7 +327,7 @@ impl Responder for HttpResponder {
         for (name, value) in &self.headers {
             req = req.header(name, value);
         }
-        let response = req.send_json(self.protocol.request(&self.model, input));
+        let response = req.send_json(body);
         if ticket.is_cancelled() {
             return Err(ResponseError::Cancelled);
         }
@@ -212,11 +342,13 @@ impl Responder for HttpResponder {
         if !response.status().is_success() {
             return Err(ResponseError::InvalidStream);
         }
+        progress(ResponseProgress::Headers);
         consume_events(
             BufReader::new(response.into_body().into_reader()),
             self.protocol,
             ticket,
             emit,
+            progress,
         )
     }
 }
@@ -238,11 +370,14 @@ fn consume_events(
     protocol: HttpProtocol,
     ticket: &Ticket,
     emit: &mut Emit<'_>,
+    progress: &mut dyn FnMut(ResponseProgress),
 ) -> Result<(), ResponseError> {
     use HttpProtocol::*;
     const MAX_LINE: u64 = 64 * 1024;
     let mut line = String::new();
     let mut event = String::new();
+    let mut first_data = true;
+    let mut reasoning_seen = false;
     loop {
         if ticket.is_cancelled() {
             return Err(ResponseError::Cancelled);
@@ -279,6 +414,17 @@ fn consume_events(
         let kind = body["type"].as_str().unwrap_or(&event);
         if !body.is_object() || !body["error"].is_null() || error_event(kind) {
             return Err(ResponseError::InvalidStream);
+        }
+        if first_data {
+            first_data = false;
+            progress(ResponseProgress::FirstEvent);
+        }
+        if !reasoning_seen && reasoning_event(protocol, kind, &body) {
+            reasoning_seen = true;
+            progress(ResponseProgress::FirstReasoning);
+        }
+        if let Some(count) = reasoning_count(&body) {
+            progress(ResponseProgress::ReasoningTokens(count));
         }
         let delta = match (protocol, kind) {
             (ChatCompletions, _) => body["choices"][0]["delta"]["content"].as_str(),
@@ -319,6 +465,41 @@ fn consume_events(
         }
         event.clear();
     }
+}
+
+fn reasoning_event(protocol: HttpProtocol, kind: &str, body: &Value) -> bool {
+    match protocol {
+        HttpProtocol::ChatCompletions => {
+            let delta = &body["choices"][0]["delta"];
+            ["reasoning_content", "reasoning"]
+                .iter()
+                .any(|k| delta[*k].as_str().is_some_and(|v| !v.is_empty()))
+                || delta["reasoning_details"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty())
+        }
+        HttpProtocol::Responses => {
+            kind.starts_with("response.reasoning_") || body["item"]["type"] == "reasoning"
+        }
+        HttpProtocol::AnthropicMessages => {
+            matches!(
+                body["content_block"]["type"].as_str(),
+                Some("thinking" | "redacted_thinking")
+            ) || body["delta"]["type"] == "thinking_delta"
+        }
+    }
+}
+
+fn reasoning_count(body: &Value) -> Option<u64> {
+    let usage = body
+        .get("usage")
+        .or_else(|| body["response"].get("usage"))?;
+    usage["completion_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .or_else(|| usage["output_tokens_details"]["reasoning_tokens"].as_u64())
+        .or_else(|| usage["output_tokens_details"]["thinking_tokens"].as_u64())
+        .or_else(|| usage["reasoning_tokens"].as_u64())
+        .filter(|n| *n <= 9_007_199_254_740_991)
 }
 
 #[cfg(test)]
@@ -431,6 +612,134 @@ data: {"type":"message_stop"}
             Ok(())
         })?;
         Ok(deltas)
+    }
+
+    #[test]
+    fn voice_route_splits_reasoning_from_visible_text_and_retains_only_counts() {
+        let stream = r#": ping
+
+data: {"choices":[{"delta":{"reasoning_content":"private"}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":"still private"}}]}
+
+data: {"choices":[{"delta":{"content":"ready"}}]}
+
+data: {"usage":{"completion_tokens_details":{"reasoning_tokens":123}}}
+
+data: [DONE]
+
+"#;
+        let (endpoint, server) = fixture("200 OK", stream);
+        let mut client = HttpResponder::new(&endpoint, "zhipu/glm-5.3-flash", None, TIMEOUT)
+            .unwrap()
+            .with_voice_mode(true);
+        let (_scheduler, ticket) = active_turn();
+        let mut progress = vec![];
+        let mut spoken = String::new();
+        client
+            .stream_observed(
+                &ticket,
+                "hello",
+                &mut |delta| {
+                    spoken.push_str(delta);
+                    Ok(())
+                },
+                &mut |signal| progress.push(signal),
+            )
+            .unwrap();
+        let (_, body) = server.join().unwrap();
+        assert_eq!(body["reasoning_effort"], "low");
+        assert_eq!(
+            body["messages"][0]["content"],
+            client.instructions().unwrap()
+        );
+        assert_eq!(body["messages"][1]["content"], "hello");
+        assert_eq!(spoken, "ready");
+        assert_eq!(
+            progress,
+            [
+                ResponseProgress::Headers,
+                ResponseProgress::FirstEvent,
+                ResponseProgress::FirstReasoning,
+                ResponseProgress::ReasoningTokens(123)
+            ]
+        );
+    }
+
+    #[test]
+    fn voice_effort_respects_model_and_api() {
+        for protocol in [HttpProtocol::Responses, HttpProtocol::AnthropicMessages] {
+            let client = HttpResponder::configured(
+                "https://example.org/v1",
+                "glm-5.3-flash",
+                protocol,
+                vec![],
+                TIMEOUT,
+            )
+            .unwrap();
+            assert!(client.requested_effort().is_none());
+            let client = client.with_voice_mode(true);
+            let body = client.body("example");
+            let key = if protocol == HttpProtocol::Responses {
+                "reasoning"
+            } else {
+                "output_config"
+            };
+            assert_eq!(body[key]["effort"], "low");
+            assert!(body.get("thinking").is_none());
+        }
+        let other = HttpResponder::new("https://example.org/v1", "unknown-model", None, TIMEOUT)
+            .unwrap()
+            .with_voice_mode(true);
+        assert!(other.requested_effort().is_none());
+        assert!(other.body("test").get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn history_uses_only_opted_in_playout_and_keeps_the_current_request_last() {
+        for protocol in [
+            HttpProtocol::ChatCompletions,
+            HttpProtocol::Responses,
+            HttpProtocol::AnthropicMessages,
+        ] {
+            let mut client = HttpResponder::configured(
+                "https://example.org/v1",
+                "default",
+                protocol,
+                vec![],
+                TIMEOUT,
+            )
+            .unwrap()
+            .with_voice_mode(true);
+            let turn = |n| Exchange {
+                user: format!("user-{n}"),
+                assistant: format!("spoken-{n}"),
+            };
+            client.record_playout(turn(0));
+            assert!(client.history().is_none());
+            let mut client = client.with_history(true);
+            for n in 1..=4 {
+                client.record_playout(turn(n));
+            }
+            client.record_playout(Exchange {
+                user: "long".into(),
+                assistant: "x".repeat(4097),
+            });
+            assert_eq!(client.history().unwrap().len(), 3);
+            let body = client.body("current");
+            let key = if protocol == HttpProtocol::Responses {
+                "input"
+            } else {
+                "messages"
+            };
+            let messages = body[key].as_array().unwrap();
+            let start = usize::from(protocol == HttpProtocol::ChatCompletions);
+            assert_eq!(messages.len(), start + 7);
+            assert_eq!(messages[start]["content"], "user-2");
+            assert_eq!(messages[start + 5]["content"], "spoken-4");
+            assert_eq!(messages.last().unwrap()["role"], "user");
+            assert!(messages.last().unwrap().to_string().contains("current"));
+        }
     }
 
     #[test]
@@ -559,14 +868,24 @@ data: {"type":"message_stop"}
             ),
         ] {
             assert_eq!(
-                consume_events(sse.as_bytes(), protocol, &ticket, &mut |_| panic!()),
+                consume_events(
+                    sse.as_bytes(),
+                    protocol,
+                    &ticket,
+                    &mut |_| panic!(),
+                    &mut |_| {}
+                ),
                 Err(ResponseError::InvalidStream)
             );
         }
         assert_eq!(
-            consume_events(CHAT.as_bytes(), ChatCompletions, &ticket, &mut |_| Err(
-                ResponseError::Backpressure
-            )),
+            consume_events(
+                CHAT.as_bytes(),
+                ChatCompletions,
+                &ticket,
+                &mut |_| Err(ResponseError::Backpressure),
+                &mut |_| {}
+            ),
             Err(ResponseError::Backpressure)
         );
     }

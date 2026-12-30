@@ -61,11 +61,24 @@ Configure both engines above. The desktop host and `speech talk` share the [live
 | Local echo (default) | Repeat the current turn through local synthesis, with scoped pronunciation hints. |
 | Fixed reply | Speak the supplied text after each committed turn. A longer sentence helps test interruption. |
 | Configured provider | Choose a provider and model from [Model settings](#model-settings). Each committed turn goes to the selected endpoint using its configured API. |
-| Streaming model | Send each committed turn's text to the specified OpenAI-compatible streaming chat completions URL and model. HTTPS or loopback HTTP is required. Each turn is independent. |
+| Streaming model | Send the committed text to the specified OpenAI-compatible streaming Chat Completions endpoint. HTTPS or loopback HTTP is required. |
 
 For a manually entered server requiring authentication, set `SPEECH_HTTP_ENDPOINT` and `SPEECH_HTTP_API_KEY` in the native process environment before launch. The key is available only to the exact configured URL. The UI accepts an endpoint and model ID. Keep credentials out of both fields. The local modes perform inference on the device.
 
+Both network modes send requests from Rust directly to the configured HTTP destination. A local gateway can forward them upstream. Claude Code, Codex and Pi supply configuration only. Each request is text-only and has no tools. Two controls apply to the next session.
+
+- **Voice-first replies** starts enabled. It requests concise spoken answers. For `glm-5.3-flash`, `glm-5.3` and `glm-5.4` it requests `low` reasoning effort with the field for the selected protocol. Switch it off to use the adapter's original request. The provider chooses the effective setting. [Controls and evidence](PROVIDER-REASONING.md)
+- **Include recent turns** starts disabled. When enabled, the next request can include the last three fully played exchanges of this session. A turn enters history only after a nonempty player drains and its receipts settle. Interrupted, failed, silent and oversized turns are omitted. Each side is limited to 4 KiB. The assistant side uses the original text of spoken segments before pronunciation substitution. The monitor shows the exact exchanges attached to each request.
+
 The worker retains up to 24 recent messages with 8,192 UTF-8 bytes per message for display and 96 peaks per channel at 40 ms intervals. Clear the transcript after stopping or start a new session. The dictation draft stays independent. Reload clears the conversation. [Worker tests](../apps/desktop/native/src/live/realtime/tests.rs)
+
+### Inspect a slow or failed reply
+
+Open **Realtime → Monitor** before, during or after a session. The arrows select a recent turn. **Latest** follows new turns. The chart shows the longest measured stage, the current wait and the estimated interval between the end of detected speech and the first device submission. A plus sign marks an ongoing wait. A dash means no observation. The model and speaker start concurrently, so the bars can overlap. [Timing boundaries](LIVE.md#timing-a-reply)
+
+**Request context** shows the committed utterance, protocol, model and origin, any system instruction added by the client, attached history, generated reply and synthesis input after dictionary expansion. Recognition hotwords stay local. The origin excludes paths, query strings and credentials. The monitor distinguishes requested effort from observed reasoning and reports token counts when supplied. Reasoning text never enters the transcript or synthesis. For a failed synthesis, check the segment number, text and numerical engine status when available. A symbols-only reply produces a silent turn and capture continues.
+
+The monitor retains ten turns in memory. Input, reply and speech previews are each capped at 4 KiB per turn. Clearing the transcript or starting a fresh session removes this view. The monitor uses no network requests of its own.
 
 ## Model settings
 

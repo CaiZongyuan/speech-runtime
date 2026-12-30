@@ -17,8 +17,20 @@ fn segments(deltas: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn preserves_bilingual_terms_and_code_at_every_token_split() {
+fn segments_consistently_at_every_token_split() {
     let cases: &[(&str, &[&str])] = &[
+        ("好呀！！没问题。", &["好呀！", "没问题。"]),
+        ("你好！😊\n继续。", &["你好！", "继续。"]),
+        ("你好！\n---\n继续。", &["你好！", "继续。"]),
+        ("😊你好！\n---继续。", &["😊你好！", "---继续。"]),
+        ("... , : ，；？！\n**👩🏽‍💻**", &[]),
+        ("！", &[]),
+        ("😊", &[]),
+        ("   \r\n", &[]),
+        (
+            "**café**，C++！٣。𠮷👋",
+            &["**café**，", "C++！", "٣。", "𠮷👋"],
+        ),
         (
             "先说 hello，再读 API。好了吗？好了！",
             &["先说 hello，", "再读 API。", "好了吗？", "好了！"],
@@ -54,6 +66,52 @@ fn preserves_bilingual_terms_and_code_at_every_token_split() {
             .collect::<Vec<_>>();
         assert_eq!(segments(&tokens), expected);
     }
+}
+
+#[test]
+fn live_first_phrase_uses_a_shorter_budget_without_splitting_identifiers() {
+    let mut s = Segmenter::live();
+    assert!(s.push("这是一个没有标点的完整短句", 20).unwrap().is_empty());
+    assert!(s.push("", 199).unwrap().is_empty());
+    let first = s.push("接下来还有一句话", 200).unwrap();
+    assert_eq!(first[0].text, "这是一个没有标点的完整短句");
+    assert_eq!(first[0].reason, Boundary::Timeout);
+    assert!(s.push("", 380).unwrap().is_empty());
+    assert_eq!(s.push("", 700).unwrap()[0].text, "接下来还有一句话");
+    let mut english = Segmenter::live();
+    english.push("Call getUser", 0).unwrap();
+    assert!(english.push("ID ", 180).unwrap().is_empty());
+    assert_eq!(english.push("now", 190).unwrap()[0].text, "Call getUserID");
+}
+
+#[test]
+fn skipped_timeout_and_tail_do_not_repeat_or_renumber_speech() {
+    let mut s = Segmenter::new(20, 100).unwrap();
+    let first = s.push("你好！😊", 0).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].id, SegmentId(1));
+    assert!(s.push("", 100).unwrap().is_empty());
+    let next = s.push("继续。---", 101).unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].text, "继续。");
+    assert_eq!(next[0].id, SegmentId(2));
+    assert!(s.finish().is_none());
+    assert!(s.finish().is_none());
+}
+
+#[test]
+fn skips_symbol_only_length_splits_and_keeps_the_suffix_and_code_state() {
+    let full = "字".repeat(96);
+    assert_eq!(segments(&[&full, "。"]), [full]);
+
+    let mut s = Segmenter::new(4, 100).unwrap();
+    let ready = s.push("----** hi!`---a?b`", 0).unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].text, "hi!");
+    assert_eq!(ready[0].id, SegmentId(1));
+    let tail = s.finish().unwrap();
+    assert_eq!(tail.text, "a?b`");
+    assert_eq!(tail.id, SegmentId(2));
 }
 
 #[test]

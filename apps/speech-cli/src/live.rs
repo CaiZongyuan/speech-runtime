@@ -79,6 +79,34 @@ impl Talk {
 
 fn trace_row(event: LiveEvent<'_>, show_text: bool) -> Option<Value> {
     Some(match event {
+        LiveEvent::ReasoningTokens { request, count } => json!({
+            "type":"reasoning_tokens", "request":request, "count":count,
+        }),
+        LiveEvent::Stage {
+            request,
+            stage,
+            elapsed,
+        } => json!({
+            "type":"stage", "request":request, "stage":stage, "elapsed_ms":elapsed.as_millis(),
+        }),
+        LiveEvent::FirstPcm { request, elapsed } => json!({
+            "type":"stage", "request":request, "stage":"first_pcm", "elapsed_ms":elapsed.as_millis(),
+        }),
+        LiveEvent::Segment {
+            request,
+            segment,
+            reason,
+            text,
+            elapsed,
+        } => {
+            let mut row = json!({"type":"segment","request":request,"segment":segment,
+                "reason":format!("{reason:?}"),"elapsed_ms":elapsed.as_millis(),"characters":text.chars().count()});
+            if show_text {
+                row["text"] = json!(text);
+            }
+            row
+        }
+        LiveEvent::NoSpeech { request } => json!({"type":"no_speech","request":request}),
         LiveEvent::Recognition { at_ms, update } if show_text => json!({
             "type":"recognition", "at_ms":at_ms, "update":update,
         }),
@@ -260,6 +288,17 @@ mod tests {
 
     #[test]
     fn trace_text_requires_explicit_opt_in() {
+        let segment = || LiveEvent::Segment {
+            request: RequestId::new(1, 1),
+            segment: SegmentId(1),
+            reason: speech_runtime::tts::Boundary::End,
+            text: "private",
+            elapsed: Duration::from_millis(75),
+        };
+        let numbers = trace_row(segment(), false).unwrap();
+        assert_eq!(numbers["elapsed_ms"], 75);
+        assert!(!numbers.to_string().contains("private"));
+        assert_eq!(trace_row(segment(), true).unwrap()["text"], "private");
         let word = GeneratedWord {
             request: RequestId::new(1, 1),
             segment: SegmentId(1),

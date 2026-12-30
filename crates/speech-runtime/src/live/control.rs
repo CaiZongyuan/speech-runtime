@@ -1,4 +1,4 @@
-use super::{LiveEvent, Result};
+use super::{LiveEvent, Result, Stage};
 use crate::{
     Event, Receipt, RequestId, SegmentId, SessionId, SpeechError, Ticket,
     audio::PlaybackCancellation,
@@ -15,6 +15,17 @@ type Observer<'a> = dyn FnMut(LiveEvent<'_>) -> std::result::Result<(), SpeechEr
 pub(super) struct Job {
     pub ticket: Ticket,
     pub text: String,
+    pub committed: Instant,
+}
+
+impl Job {
+    pub fn milestone(&self, stage: Stage) -> LiveEvent<'static> {
+        LiveEvent::Stage {
+            request: self.ticket.id(),
+            stage,
+            elapsed: self.committed.elapsed(),
+        }
+    }
 }
 
 pub(super) trait SinkControl {
@@ -45,6 +56,7 @@ impl SinkControl for PlaybackCancellation {
 
 struct Output<S> {
     request: RequestId,
+    committed: Instant,
     sink: S,
     pending: VecDeque<Receipt>,
     words: WordPlayback,
@@ -59,7 +71,6 @@ pub(super) struct Control<'a, S = PlaybackCancellation> {
     waiting: Option<Job>,
     output: Option<Output<S>>,
     observe: Box<Observer<'a>>,
-    committed: Option<Instant>,
     pub trace_failed: bool,
     at_ms: u64,
 }
@@ -75,7 +86,6 @@ impl<'a, S: SinkControl> Control<'a, S> {
             waiting: None,
             output: None,
             observe: Box::new(observe),
-            committed: None,
             trace_failed: false,
             at_ms: 0,
         })
@@ -89,6 +99,13 @@ impl<'a, S: SinkControl> Control<'a, S> {
 
     pub fn replying(&self) -> bool {
         self.session.active().is_some()
+    }
+
+    /// A pending model request is interruptible, but has no audio to acknowledge.
+    pub fn playing(&self) -> bool {
+        self.output.as_ref().is_some_and(|out| {
+            self.session.active().is_some_and(|t| t.id() == out.request) && out.sink.cursor() > 0
+        })
     }
 
     pub fn stopped(&self) -> bool {
@@ -142,8 +159,8 @@ impl<'a, S: SinkControl> Control<'a, S> {
                 }
                 return Ok(step.action);
             }
-            self.committed = Some(Instant::now());
             self.waiting = Some(Job {
+                committed: Instant::now(),
                 ticket,
                 text: text.to_owned(),
             });
@@ -211,7 +228,8 @@ impl<'a, S: SinkControl> Control<'a, S> {
         Ok(())
     }
 
-    pub fn attach(&mut self, ticket: &Ticket, sink: S) {
+    pub fn attach(&mut self, job: &Job, sink: S) {
+        let ticket = &job.ticket;
         if ticket.is_cancelled() {
             sink.cancel();
         } else if self.session.paused() {
@@ -219,11 +237,13 @@ impl<'a, S: SinkControl> Control<'a, S> {
         }
         self.output = Some(Output {
             request: ticket.id(),
+            committed: job.committed,
             sink,
             pending: VecDeque::with_capacity(MAX_PENDING),
             words: WordPlayback::new(ticket.clone()),
             awaiting_cutoff: false,
         });
+        self.log(job.milestone(Stage::OutputReady));
     }
 
     pub fn token(&mut self, id: RequestId, text: &str) -> Result<()> {
@@ -265,12 +285,11 @@ impl<'a, S: SinkControl> Control<'a, S> {
             .ok_or(SpeechError::Stale)?;
         let receipt = self.session.queue_pcm(id, segment, frames)?;
         output.pending.push_back(receipt);
-        if receipt.first_frame == 0
-            && let Some(start) = self.committed.take()
-        {
+        if receipt.first_frame == 0 {
+            let elapsed = output.committed.elapsed();
             self.log(LiveEvent::FirstPcm {
                 request: id,
-                elapsed: start.elapsed(),
+                elapsed,
             });
         }
         Ok(())
@@ -285,6 +304,7 @@ impl<'a, S: SinkControl> Control<'a, S> {
         let confirmed = output.awaiting_cutoff && output.sink.confirmed();
         let cursor = output.sink.cursor();
         let mut updates = Vec::new();
+        let mut first_render = None;
         while let Some(next) = output.pending.front_mut() {
             let count = cursor
                 .saturating_sub(next.first_frame)
@@ -296,12 +316,22 @@ impl<'a, S: SinkControl> Control<'a, S> {
                 frames: count,
                 ..*next
             })?;
+            if next.first_frame == 0 {
+                first_render = Some(LiveEvent::Stage {
+                    request: output.request,
+                    stage: Stage::FirstRender,
+                    elapsed: output.committed.elapsed(),
+                });
+            }
             updates.extend(output.words.observe(rendered)?);
             next.first_frame += u64::from(count);
             next.frames -= count;
             if next.frames == 0 {
                 output.pending.pop_front();
             }
+        }
+        if let Some(event) = first_render {
+            self.log(event);
         }
         self.deliveries(updates);
         if confirmed {

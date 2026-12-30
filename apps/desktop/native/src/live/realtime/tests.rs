@@ -9,6 +9,136 @@ use speech_runtime::{
 };
 use std::sync::mpsc::sync_channel;
 
+#[test]
+fn timing_keeps_the_committed_prompt_and_tts_failure_without_credentials() {
+    use speech_runtime::{
+        SegmentId,
+        live::Stage,
+        tts::{Boundary, TtsError},
+    };
+    let mut settings = options();
+    settings["responder"] = json!("http");
+    settings["endpoint"] = json!("https://example.org/v1/chat/completions?key=private");
+    settings["model"] = json!("speech-model");
+    let crate::live::Action::Realtime(options) = serde_json::from_value(settings).unwrap() else {
+        panic!()
+    };
+    let selected = options.responder(&Default::default()).unwrap();
+    let mut snapshot = Snapshot {
+        monitor: Monitor::new(selected.context),
+        ..Snapshot::default()
+    };
+    let request = RequestId::new(1, 1);
+    for (at_ms, voiced, text, action) in [
+        (0, true, "", Action::Wait),
+        (90, true, "first", Action::Wait),
+        (740, false, "actual user input", response(1)),
+    ] {
+        snapshot.update(LiveEvent::Decision {
+            observation: Observation {
+                voiced,
+                at_ms,
+                evidence: Evidence::Words,
+                eou: false,
+                replying: false,
+            },
+            request: Some(request),
+            action,
+            submitted_source_frames: None,
+            text,
+        });
+    }
+    for (stage, ms) in [
+        (Stage::Request, 2),
+        (Stage::FirstText, 42),
+        (Stage::OutputReady, 60),
+    ] {
+        snapshot.update(LiveEvent::Stage {
+            request,
+            stage,
+            elapsed: Duration::from_millis(ms),
+        });
+    }
+    snapshot.update(LiveEvent::Delta {
+        request,
+        text: "Text",
+    });
+    snapshot.update(LiveEvent::Segment {
+        request,
+        segment: SegmentId(1),
+        text: "Spoken",
+        reason: Boundary::End,
+        elapsed: Duration::from_millis(65),
+    });
+    snapshot.monitor.fail(&Error::Tts(TtsError::Native {
+        operation: "synthesize_stream_words",
+        status: 1,
+    }));
+    snapshot.finish();
+    snapshot.update(LiveEvent::Delta {
+        request,
+        text: "late",
+    });
+    let data = json!(snapshot);
+    assert!(!data.to_string().contains("private"));
+    assert_eq!(data["monitor"]["context"]["origin"], "https://example.org");
+    let turn = &data["monitor"]["turns"][0];
+    assert_eq!(turn["input"], "actual user input");
+    assert_eq!(turn["reply"], "Text");
+    assert_eq!(turn["spoken"], "Spoken");
+    assert_eq!(turn["endpoint_ms"], 650);
+    assert_eq!(turn["asr_ms"], 100);
+    assert_eq!(turn["offsets"]["first_text"], 42);
+    assert_eq!(turn["status"], "failed");
+    assert_eq!(turn["failed_segment"], 1);
+    assert_eq!(turn["status_code"], 1);
+    assert_eq!(turn["fault"], "tts_input");
+    assert!(turn["first_pcm_ms"].is_null());
+}
+
+#[test]
+fn diagnostics_bound_the_preview_and_ignore_late_stages_after_interruptions() {
+    use speech_runtime::live::Stage;
+    let mut monitor = Monitor::default();
+    let long = "你好".repeat(4000);
+    for id in 1..=15 {
+        let request = RequestId::new(1, id);
+        let mut decision = |action| {
+            monitor.observe(&LiveEvent::Decision {
+                observation: Observation {
+                    at_ms: 0,
+                    voiced: true,
+                    evidence: Evidence::Words,
+                    eou: false,
+                    replying: false,
+                },
+                action,
+                request: Some(request),
+                text: &long,
+                submitted_source_frames: None,
+            })
+        };
+        decision(response(id));
+        decision(Action::Interrupt);
+        monitor.observe(&LiveEvent::Stage {
+            request,
+            stage: Stage::FirstRender,
+            elapsed: Duration::from_millis(150),
+        });
+    }
+    let view = json!(monitor);
+    let turns = view["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 10);
+    assert_eq!(turns[0]["number"], 6);
+    assert!(
+        turns
+            .iter()
+            .all(|turn| turn["input"].as_str().unwrap().len() <= 4096
+                && turn["status"] == "interrupted"
+                && turn["offsets"]["first_render"].is_null())
+    );
+}
+
 fn options() -> Value {
     json!({
         "type":"realtime", "language":"zh-Hant", "speech_language":"zh",
@@ -21,7 +151,7 @@ fn responder(value: Value) -> Box<dyn Responder + Send> {
     let crate::live::Action::Realtime(options) = serde_json::from_value(value).unwrap() else {
         panic!()
     };
-    options.responder(&Default::default()).unwrap()
+    options.responder(&Default::default()).unwrap().client
 }
 
 #[test]
@@ -57,7 +187,9 @@ fn native_realtime_strictly_validates_the_page_contract_and_redacts_faults() {
         assert_eq!(request(&mut host, action)["error"], "responder");
     }
     assert_eq!(
-        fault(Error::Responder(ResponseError::Transport("private".into()))),
+        fault(&Error::Responder(ResponseError::Transport(
+            "private".into()
+        ))),
         "responder"
     );
     let mut action = options();

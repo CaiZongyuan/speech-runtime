@@ -42,6 +42,8 @@ target/release/speech cascade --file sample.wav --reply "已收到。" --output 
 
 Choose **Model settings** in the Windows app to use an existing Claude Code, Codex or Pi provider for Realtime replies. The desktop app reads local model lists and keeps credentials in the native host. [Provider setup](docs/DESKTOP.md#model-settings)
 
+Open **Realtime → Monitor** to inspect request context, HTTP and reasoning signals, stage timing, synthesis input and failure details. Voice-first replies start enabled. Recent conversation history is opt-in and limited to fully played turns. [Latency definitions](docs/LIVE.md#timing-a-reply) · [LiveKit comparison](docs/LIVEKIT.md)
+
 - [Rust async recognition](docs/ASR.md#read-ordered-events-asynchronously) · [Android JNI](docs/ANDROID.md) · [iOS Swift](docs/IOS.md)
 - [Mobile PCM lifecycle](docs/MOBILE.md) · [C streaming recognition](docs/ASR-FFI.md) · [C scheduling](crates/speech-ffi/README.md)
 - [Browser Worker and Node.js](docs/WEB.md) · [Python](bindings/python/README.md) · [NSH development host](docs/DESKTOP.md)
