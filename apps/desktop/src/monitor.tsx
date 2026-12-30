@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Timer, TriangleAlert } from "lucide-react"
-import type { Labels } from "./i18n"
-import type { Diagnostics, Turn } from "./native"
+import { speechEngines, type Labels } from "./i18n"
+import { miliVoices, type Diagnostics, type Turn } from "./native"
 import { Button } from "./components/ui/button"
 
 type Time = number | null | undefined
@@ -114,6 +114,9 @@ export function ContextPanel({ t, data, turn, mode }: Props & { mode: Diagnostic
   )
   const c = data.context
   const source = c.mode === "provider" ? c.provider : t.live[c.mode]
+  const voice = miliVoices.find(value => value === c.mili_voice)
+  const miliFault = turn?.fault === "mili" || turn?.fault === "mili_model"
+  const statusEngine = c.tts_engine === "mili" || miliFault ? speechEngines.mili : "NeuTTS"
   const reasoning = turn?.offsets.first_reasoning != null || (turn?.reasoning_tokens ?? 0) > 0
   return (
     <section className="request-panel">
@@ -131,11 +134,13 @@ export function ContextPanel({ t, data, turn, mode }: Props & { mode: Diagnostic
         </>}
         <div><dt>{m.history}</dt><dd>{!c.protocol ? m.localOnly : turn?.offsets.request == null ? "—" : turn.history.length * 2}</dd></div>
         <div><dt>{t.recognition}</dt><dd>{c.language}</dd></div>
+        {c.tts_engine && <div><dt>{t.speechEngine}</dt><dd>{speechEngines[c.tts_engine]}</dd></div>}
+        {c.mili_voice && <div><dt>{t.miliVoice}</dt><dd>{voice ? t.miliVoices[voice] : c.mili_voice}</dd></div>}
         <div><dt>{t.speechLanguage}</dt><dd>{c.speech_language}</dd></div>
       </dl>
       {turn?.fault && <div className="turn-fault" role="alert">
         <strong><TriangleAlert />{m.failed}{turn.failed_segment != null && " · " + m.segmentId + " " + turn.failed_segment}
-          {turn.status_code != null && " · NeuTTS " + turn.status_code}</strong>
+          {turn.status_code != null && " · " + statusEngine + " " + turn.status_code}</strong>
         <p>{t.faults[turn.fault]}</p>
       </div>}
       {c.protocol && <><h3>{m.system}</h3><p>{c.instructions ?? m.none}</p></>}
