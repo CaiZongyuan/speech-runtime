@@ -9,21 +9,27 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const PUBLIC_ASSETS: &str = include_str!("../../../models/tinyasr.toml");
+const TINYASR: &str = include_str!("../../../models/tinyasr.toml");
+const MILI_TTS: &str = include_str!("../../../models/mili-tts.toml");
 
-/// The lock embedded at build time is the sole source of download URLs.
+/// Only the embedded public locks supply URLs. Hugging Face redirects to its CDN.
+fn public_lock(supplied: &str) -> Option<(&'static str, u32)> {
+    [(TINYASR, 0), (MILI_TTS, 3)]
+        .into_iter()
+        .find(|(lock, _)| supplied.lines().eq(lock.lines()))
+}
+
 pub fn install(path: &Path) -> Result<()> {
     let manifest_path = path.canonicalize()?;
-    if !fs::read_to_string(&manifest_path)?
-        .lines()
-        .eq(PUBLIC_ASSETS.lines())
-    {
-        return Err("fetch accepts the pinned public --manifest models/tinyasr.toml only".into());
-    }
+    let supplied = fs::read_to_string(&manifest_path)?;
+    let (pinned, max_redirects) = public_lock(&supplied).ok_or(
+        "fetch accepts only the pinned manifests models/tinyasr.toml and models/mili-tts.toml",
+    )?;
     let root = manifest_path.parent().ok_or("invalid manifest path")?;
-    let manifest = Manifest::parse(PUBLIC_ASSETS, root)?;
+    let manifest = Manifest::parse(pinned, root)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
+        .https_only(true)
+        .max_redirects(max_redirects)
         .timeout_global(Some(Duration::from_secs(180)))
         .build()
         .into();
@@ -43,17 +49,22 @@ pub fn install(path: &Path) -> Result<()> {
         if !response.status().is_success() {
             return Err("model download failed".into());
         }
-        install_gzip(asset, &dest, response.into_body().into_reader())?;
+        install_asset(asset, &dest, response.into_body().into_reader())?;
         downloaded += 1;
     }
     manifest.verify()?;
-    print_json(&serde_json::json!({"downloaded":downloaded,"verified":["tinyasr-zh","tinyasr-en"]}))
+    let verified: Vec<_> = manifest.models().iter().map(|m| &m.id).collect();
+    print_json(&serde_json::json!({"downloaded":downloaded,"verified":verified}))
 }
 
-fn install_gzip(asset: &Asset, dest: &Path, input: impl Read) -> Result<()> {
+fn install_asset(asset: &Asset, dest: &Path, input: impl Read) -> Result<()> {
     let mut staged = NamedTempFile::new_in(dest.parent().ok_or("invalid destination")?)?;
-    let mut source = GzDecoder::new(input).take(asset.size_bytes + 1);
-    io::copy(&mut source, &mut staged)?;
+    let limit = asset.size_bytes + 1;
+    if asset.source_uri.ends_with(".gz") {
+        io::copy(&mut GzDecoder::new(input).take(limit), &mut staged)?;
+    } else {
+        io::copy(&mut input.take(limit), &mut staged)?;
+    }
     asset.verify_file(staged.path())?;
     match staged.persist_noclobber(dest) {
         Ok(_) => Ok(()),
@@ -68,23 +79,63 @@ mod tests {
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
 
+    const FIXTURE_LOCK: &str = include_str!("../../../models/manifest.toml");
+    const FIXTURE: &[u8] = include_bytes!("../../../models/synthetic-m0.fixture");
+
     #[test]
-    fn failure_preserves_existing_files_and_removes_temporary_data() {
+    fn only_pinned_public_locks_are_fetchable_across_line_endings() {
+        for (lock, redirects) in [(TINYASR, 0), (MILI_TTS, 3)] {
+            let crlf = lock.lines().collect::<Vec<_>>().join("\r\n");
+            assert_eq!(public_lock(&crlf), Some((lock, redirects)));
+            assert_eq!(public_lock(&lock.replacen("https://", "http://", 1)), None);
+        }
+        assert_eq!(public_lock(FIXTURE_LOCK), None);
+        assert_eq!(
+            public_lock(include_str!("../../../models/neutts-mini-1.toml")),
+            None
+        );
+    }
+
+    #[test]
+    fn gzip_failure_preserves_existing_files_and_removes_temporary_data() {
         let tmp = tempfile::tempdir().unwrap();
         let dest = tmp.path().join("fixture");
-        let manifest =
-            Manifest::parse(include_str!("../../../models/manifest.toml"), tmp.path()).unwrap();
+        let lock = FIXTURE_LOCK.replace(
+            "urn:speech-runtime:synthetic-m0",
+            "https://example.org/file.gz",
+        );
+        let manifest = Manifest::parse(&lock, tmp.path()).unwrap();
         let asset = &manifest.models()[0].assets[0];
         let gzip = |bytes: &[u8]| {
             let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
             encoder.write_all(bytes).unwrap();
             encoder.finish().unwrap()
         };
-        assert!(install_gzip(asset, &dest, gzip(&[0; 1000]).as_slice()).is_err());
+        assert!(install_asset(asset, &dest, gzip(&[0; 1000]).as_slice()).is_err());
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
-        let bytes = include_bytes!("../../../models/synthetic-m0.fixture");
-        install_gzip(asset, &dest, gzip(bytes).as_slice()).unwrap();
-        assert!(install_gzip(asset, &dest, &b"broken"[..]).is_err());
-        assert_eq!(fs::read(dest).unwrap(), bytes);
+        install_asset(asset, &dest, gzip(FIXTURE).as_slice()).unwrap();
+        assert!(install_asset(asset, &dest, &b"broken"[..]).is_err());
+        assert_eq!(fs::read(dest).unwrap(), FIXTURE);
+    }
+
+    #[test]
+    fn raw_download_is_bounded_verified_and_never_clobbers_a_racing_writer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest = Manifest::parse(FIXTURE_LOCK, tmp.path()).unwrap();
+        let asset = &manifest.models()[0].assets[0];
+        let dest = tmp.path().join(&asset.path);
+        let mut oversized = io::Cursor::new([0; 1000]);
+        assert!(install_asset(asset, &dest, &mut oversized).is_err());
+        assert_eq!(oversized.position(), asset.size_bytes + 1);
+        assert!(install_asset(asset, &dest, &[0; FIXTURE.len()][..]).is_err());
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+
+        fs::write(&dest, b"existing").unwrap();
+        assert!(install_asset(asset, &dest, FIXTURE).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"existing");
+        fs::remove_file(&dest).unwrap();
+        install_asset(asset, &dest, FIXTURE).unwrap();
+        install_asset(asset, &dest, FIXTURE).unwrap();
+        manifest.verify().unwrap();
     }
 }

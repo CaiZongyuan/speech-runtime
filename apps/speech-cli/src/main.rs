@@ -129,7 +129,7 @@ enum Command {
 enum ModelAction {
     List,
     Verify,
-    /// Install verified public TinyASR assets from the pinned manifest.
+    /// Install verified public TinyASR or Mili-TTS assets from a pinned manifest.
     #[cfg(feature = "fetch")]
     Fetch,
 }
