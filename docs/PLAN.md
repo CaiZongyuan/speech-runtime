@@ -412,7 +412,7 @@ Use the NSH message bridge for validated commands and versioned events. The UI r
 
 | Area | First usable workflow | Later capabilities |
 | --- | --- | --- |
-| Playground | Speech to Text exercises M1 revisions, Clean preview, protected edits, review and submission | Text to Speech after independent playback passes, then Voice Conversation with the M2 cascade |
+| Playground | Dictation, Clean preview, protected edits, review, submission and draft playback. [Realtime](DESKTOP.md#realtime) uses the shared M2 worker for local echo, fixed or streamed replies. | Physical interruption, echo and output latency measurements |
 | Library | Models and Dictionary for dictation | Voices for synthesis |
 | Developer | Live Events and Audio Inspector as trace and device data become available | Benchmarks and Replay using the same artifacts as the CLI |
 | Settings | Audio Devices | Shortcuts for system dictation and Providers for optional integrations |

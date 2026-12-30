@@ -22,19 +22,22 @@ import {
   Activity,
   ArrowUpRight,
   AudioLines,
+  Braces,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   FileJson,
   FileText,
+  Keyboard,
+  Languages,
   LockKeyhole,
   Pause,
   Play,
   Plus,
   Redo2,
   RotateCcw,
-  Settings2,
+  Settings,
   ShieldCheck,
   StepForward,
   Terminal,
@@ -46,6 +49,7 @@ import { Textarea } from "./components/ui/textarea"
 import { intervals, labels, languages, preferenceKey, preferences, type Pace } from "./i18n"
 import { initial, observation, sessionReducer } from "./session"
 import { useNative } from "./native"
+import { Realtime } from "./realtime"
 import { DictionarySettings, ShortcutSettings, ShortcutStatus, SpeechControls, Stop } from "./speech-controls"
 import {
   eventName,
@@ -85,41 +89,60 @@ function useStudio() {
 
 function App() {
   const studio = useSession()
-  const { t, session } = studio
+  const { t, session, native } = studio
   const path = useRouterState({ select: (state) => state.location.pathname })
+  const live = path === "/realtime"
+  const showStop = native.operation && native.operation.type !== "devices" && !(live && native.operation.type === "realtime")
   return (
     <Studio.Provider value={studio}>
-      <header>
-        <div className="brand">
-          <AudioLines size={25} strokeWidth={2.6} />
-          Speech Runtime
-        </div>
-        <nav>
-          <Link to="/" activeOptions={{ exact: true }}>
-            <FileText />
-            {t.dictation}
+      <div className="studio">
+        <header className="sidebar">
+          <div className="brand" title="Speech Runtime">
+            <div className="brand-mark" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+            <span>Speech Runtime</span>
+          </div>
+          <nav>
+            <Link to="/realtime" aria-label={t.live.title} title={t.live.title}>
+              <AudioLines /><span>{t.live.title}</span>
+              {native.operation?.type === "realtime" && <i className="active-dot" />}
+            </Link>
+            <Link to="/" activeOptions={{ exact: true }} aria-label={t.dictation} title={t.dictation}>
+              <FileText /><span>{t.dictation}</span>
+            </Link>
+            <Link to="/developer/events" aria-label={t.events} title={t.events}>
+              <Activity /><span>{t.events}</span>
+              {session.cursor > 0 && <small>{session.cursor}</small>}
+            </Link>
+          </nav>
+          <Link to="/settings" aria-label={t.settings} title={t.settings} className="settings-link">
+            <Settings /><span>{t.settings}</span>
           </Link>
-          <Link to="/developer/events">
-            <Activity />
-            {t.events}
-            {session.cursor > 0 && <small>{session.cursor}</small>}
-          </Link>
-        </nav>
-        <Stop native={studio.native} t={t} />
-        <div className="host">
-          <span />
-          {window.nsh ? t.local + " SDK" : t.web}
+          <div className="host" title={window.nsh ? t.local + " SDK" : t.web}>
+            <i className="active-dot" /><span>{window.nsh ? t.local + " SDK" : t.web}</span>
+          </div>
+        </header>
+        <div className="surface">
+          {showStop && (
+            <div className="global-controls">
+              <AudioLines />
+              {native.operation?.type === "realtime" && <Link to="/realtime">{t.live.title}</Link>}
+              <Stop native={native} t={t} />
+            </div>
+          )}
+          <main className={path === "/settings" ? "preferences" : live ? "workspace realtime" : "workspace"}>
+            <Outlet />
+            {!live && path !== "/settings" && <Source />}
+          </main>
         </div>
-        <Link to="/settings" aria-label={t.settings} title={t.settings} className="settings-link">
-          <Settings2 />
-        </Link>
-      </header>
-      <main className={path === "/settings" ? "preferences" : "workspace"}>
-        <Outlet />
-        {path !== "/settings" && <Source />}
-      </main>
+      </div>
     </Studio.Provider>
   )
+}
+
+function Conversation() {
+  const { native, t, prefs, setPrefs } = useStudio()
+  return <Realtime native={native} t={t} recognition={prefs.recognition}
+    setRecognition={(recognition) => setPrefs({ ...prefs, recognition })} />
 }
 
 function Source() {
@@ -141,7 +164,7 @@ function Source() {
       dispatch({ type: "clear" })
     } else {
       dispatch({ type: "open", trace: next })
-      if ("input" in next.rows[0]) void navigate({ to: "/developer/events" })
+      void navigate({ to: "input" in next.rows[0] ? "/developer/events" : "/" })
     }
   }
   // Recheck the draft after file I/O in case editing or submission raced the read.
@@ -167,9 +190,9 @@ function Source() {
   }
 
   return (
-    <aside>
+    <aside className="source-panel">
       <ShortcutDraft />
-      {window.nsh && (
+      {window.nsh && path === "/" && (
         <SpeechControls
           native={native}
           t={t}
@@ -180,8 +203,12 @@ function Source() {
           draft={draft.text}
         />
       )}
-      <div className="line">
-        <h2>{t.source}</h2>
+      <div className="line source-heading">
+        {path === "/" && window.nsh ? (
+          <Link to="/developer/events" aria-label={t.view} title={t.view} className="recent-link">
+            <Activity />{t.recent}<ArrowUpRight />
+          </Link>
+        ) : <h2>{t.source}</h2>}
         {(trace || draft.text || draft.protected) && (
           <Button variant="ghost" size="sm" disabled={disabled} onClick={() => setPending("clear")}>
             <Plus />
@@ -189,7 +216,7 @@ function Source() {
           </Button>
         )}
       </div>
-      <FileInput
+      {(path !== "/" || !window.nsh) && <FileInput
         value={[]}
         accept=".jsonl,.ndjson"
         disabled={disabled}
@@ -208,8 +235,8 @@ function Source() {
           </FileInputTrigger>
           <span>{t.drop}</span>
         </FileInputDropzone>
-      </FileInput>
-      {window.nsh && (
+      </FileInput>}
+      {window.nsh && path !== "/" && (
         <Button variant="outline" disabled={disabled} onClick={() => load()}>
           <Terminal />
           {t.sample}
@@ -220,7 +247,7 @@ function Source() {
           {error === "bridge" ? t.bridge : t.invalid + (error.line ? " " + t.line + " " + error.line : "")}
         </p>
       )}
-      {trace && (
+      {trace && path !== "/" && (
         <div className="source-info">
           <small>{trace.source === "sample" ? t.synthetic : t[trace.source]}</small>
           <span>{trace.name}</span>
@@ -232,28 +259,24 @@ function Source() {
           )}
         </div>
       )}
-      <PaceControl />
-      {path === "/" && (
+      {(path !== "/" || !window.nsh || trace) && <PaceControl />}
+      {path === "/" && (!window.nsh || recent?.length) ? (
         <section className="recent">
-          <div className="line">
+          {!window.nsh && <div className="line">
             <h2>{t.recent}</h2>
             <Link to="/developer/events">
               {t.view}
               <ArrowUpRight />
             </Link>
-          </div>
-          {recent?.length ? (
-            recent.map((row) => (
+          </div>}
+          {recent?.map((row) => (
               <div className="event-preview" key={row.sequence}>
                 <small>#{row.sequence}</small>
                 <code>{eventName(row)}</code>
               </div>
-            ))
-          ) : (
-            <p>{t.emptyEvents}</p>
-          )}
+          ))}
         </section>
-      )}
+      ) : null}
       <AlertDialog
         open={pending !== null && needsReview}
         onOpenChange={(open, details) => {
@@ -324,38 +347,44 @@ function ShortcutDraft() {
   )
 }
 
-function Settings() {
+function Preferences() {
   const { t, prefs, setPrefs, storageError, native } = useStudio()
   return (
-    <section>
+    <section className="preferences-body">
       <h1>{t.settings}</h1>
-      <h2>{t.language}</h2>
-      <SegmentedControl
-        aria-label={t.language}
-        value={prefs.locale}
-        onValueChange={(locale) => {
-          if (locale === "en" || locale === "zh-Hans" || locale === "zh-Hant") setPrefs({ ...prefs, locale })
-        }}
-      >
-        {Object.entries(languages).map(([locale, label]) => (
-          <SegmentedControlItem key={locale} value={locale} lang={locale}>
-            {label}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
-      <PaceControl />
-      <p>{t.paceHint}</p>
+      <section className="settings-group">
+        <h2><Languages />{t.language}</h2>
+        <SegmentedControl
+          aria-label={t.language}
+          value={prefs.locale}
+          onValueChange={(locale) => {
+            if (locale === "en" || locale === "zh-Hans" || locale === "zh-Hant") setPrefs({ ...prefs, locale })
+          }}
+        >
+          {Object.entries(languages).map(([locale, label]) => (
+            <SegmentedControlItem key={locale} value={locale} lang={locale}>
+              {label}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+        <PaceControl />
+        <p>{t.paceHint}</p>
+      </section>
       {window.nsh && <>
-        <ShortcutSettings native={native} t={t} />
-        <ShortcutDraft />
-        <DictionarySettings native={native} t={t} />
+        {(native.shortcutAvailable || native.shortcutDraft) && <section className="settings-group">
+          <ShortcutSettings native={native} t={t} />
+          <ShortcutDraft />
+        </section>}
+        <section className="settings-group">
+          <h2><Braces />{t.live.tools}</h2>
+          <DictionarySettings native={native} t={t} />
+        </section>
       </>}
-      <h2>
-        <ShieldCheck />
-        {t.privacy}
-      </h2>
-      <p>{t.privacyHint}</p>
-      {storageError && <p role="alert">{t.missing}</p>}
+      <section className="settings-group">
+        <h2><ShieldCheck />{t.privacy}</h2>
+        <p>{t.privacyHint}</p>
+        {storageError && <p role="alert">{t.missing}</p>}
+      </section>
     </section>
   )
 }
@@ -364,6 +393,7 @@ function Transport() {
   const { session, t, dispatch, native } = useStudio()
   const { trace, running, cursor } = session
   const { operation, levels, submitted } = native
+  if (operation?.type === "realtime") return null
   if (operation?.type === "shortcut") {
     return <footer><ShortcutStatus native={native} t={t} /></footer>
   }
@@ -387,8 +417,9 @@ function Transport() {
       </footer>
     )
   }
-  const done = trace && cursor === trace.rows.length
-  const status = !trace ? t.idle : running ? t.running : done ? t.done : t.paused
+  if (!trace) return null
+  const done = cursor === trace.rows.length
+  const status = running ? t.running : done ? t.done : t.paused
   const label = running ? t.pause : done ? t.replay : t.play
   const peaks: { id: string; value: number }[] = []
   for (let i = cursor - 1; trace && i >= 0 && peaks.length < 96; i--) {
@@ -405,7 +436,6 @@ function Transport() {
       <Button
         size="icon"
         className="size-10 rounded-full"
-        disabled={!trace}
         aria-label={label}
         title={label}
         onClick={() => dispatch({ type: running ? "pause" : "play" })}
@@ -415,7 +445,7 @@ function Transport() {
       <Button
         variant="ghost"
         size="icon"
-        disabled={!trace || done}
+        disabled={done}
         aria-label={t.next}
         title={t.next}
         onClick={() => dispatch({ type: "step" })}
@@ -510,7 +540,7 @@ function Dictation() {
         <section className="raw">
           <div className="line">
             <h2>
-              {t.raw}
+              <AudioLines />{t.raw}
               {asr && (
                 <small>
                   {t.revision} {asr.revision}
@@ -536,7 +566,7 @@ function Dictation() {
         {asr?.cleanup_fallback && <p role="alert">{t.fallback}</p>}
         <div className="line draft-head">
           <h2>
-            {t.draft}
+            <Keyboard />{t.draft}
             {(submitted || draft.protected) && (
               <small>
                 <LockKeyhole />
@@ -646,7 +676,7 @@ function Events() {
               </details>
             ))
           ) : (
-            <p>{t.emptyEvents}</p>
+            <div className="empty-feed"><Activity /><p>{t.emptyEvents}</p></div>
           )}
         </div>
       </section>
@@ -657,9 +687,10 @@ function Events() {
 
 const root = createRootRoute({ component: App })
 const routeTree = root.addChildren([
+  createRoute({ getParentRoute: () => root, path: "/realtime", component: Conversation }),
   createRoute({ getParentRoute: () => root, path: "/", component: Dictation }),
   createRoute({ getParentRoute: () => root, path: "/developer/events", component: Events }),
-  createRoute({ getParentRoute: () => root, path: "/settings", component: Settings }),
+  createRoute({ getParentRoute: () => root, path: "/settings", component: Preferences }),
 ])
 export function makeRouter() {
   return createRouter({ routeTree })

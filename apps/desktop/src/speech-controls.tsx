@@ -13,7 +13,7 @@ type Props = { native: ReturnType<typeof useNative>; t: Labels }
 export function Stop({ native, t }: Props) {
   const { operation } = native
   if (!operation || operation.type === "devices") return null
-  const label = operation.type === "shortcut" ? t.disableShortcut : operation.type === "capture" ? t.stop : t.stopPlayback
+  const label = { shortcut: t.disableShortcut, capture: t.stop, speak: t.stopPlayback, realtime: t.live.end }[operation.type]
   return (
     <Button className="stop" disabled={operation.stopping} onClick={native.stop}>
       <Square fill="currentColor" />
@@ -56,7 +56,7 @@ export function ShortcutSettings({ native, t }: Props) {
   )
 }
 
-function Device({ native, t, direction, disabled }: Props & { direction: "input" | "output"; disabled: boolean }) {
+export function Device({ native, t, direction, disabled }: Props & { direction: "input" | "output"; disabled: boolean }) {
   const { options, setOptions, devices } = native
   const items = [{ value: "default", label: t.system }]
   devices.forEach((device, index) => {
@@ -73,6 +73,7 @@ function Device({ native, t, direction, disabled }: Props & { direction: "input"
     >
       <SelectLabel>{direction === "input" ? t.microphone : t.speaker}</SelectLabel>
       <SelectTrigger className="device-trigger">
+        {direction === "input" ? <Mic /> : <Volume2 />}
         <SelectValue className="truncate" />
         <ChevronDown size={15} className="shrink-0" />
       </SelectTrigger>
@@ -83,10 +84,52 @@ function Device({ native, t, direction, disabled }: Props & { direction: "input"
   )
 }
 
-type Controls = Props & {
-  loading: boolean
+export type SpeechProps = Props & {
   recognition: Locale
   setRecognition: (language: Locale) => void
+}
+
+export function RecognitionLanguage({ t, recognition, setRecognition, disabled }: Omit<SpeechProps, "native"> & { disabled: boolean }) {
+  return (
+    <SegmentedControl
+      aria-label={t.recognition} disabled={disabled} value={recognition}
+      onValueChange={(value) => {
+        if (value && Object.hasOwn(languages, value)) setRecognition(value as Locale)
+      }}
+    >
+      {Object.entries(languages).map(([locale, label]) => (
+        <SegmentedControlItem key={locale} value={locale} lang={locale}>{label}</SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+  )
+}
+
+export function SpeechLanguage({ native, t, disabled }: Props & { disabled: boolean }) {
+  const { options, setOptions } = native
+  return (
+    <SegmentedControl
+      aria-label={t.speechLanguage} disabled={disabled} value={options.language}
+      onValueChange={(language) => {
+        if (language === "zh" || language === "en") setOptions({ ...options, language })
+      }}
+    >
+      <SegmentedControlItem value="zh">{t.chinese}</SegmentedControlItem>
+      <SegmentedControlItem value="en" lang="en">English</SegmentedControlItem>
+    </SegmentedControl>
+  )
+}
+
+export function RefreshDevices({ native, t, disabled }: Props & { disabled: boolean }) {
+  return (
+    <Button variant="ghost" size="icon" title={t.refresh} aria-label={t.refresh}
+      disabled={disabled} onClick={() => native.run("devices")}>
+      <RefreshCw className={native.operation?.type === "devices" ? "animate-spin" : ""} />
+    </Button>
+  )
+}
+
+type Controls = SpeechProps & {
+  loading: boolean
   start: () => void
   draft: string
 }
@@ -98,25 +141,12 @@ export function SpeechControls({ native, t, recognition, setRecognition, start, 
     <section className="speech-controls">
       <div className="line">
         <h2>{t.capture}</h2>
-        <Button
-          variant="ghost" size="icon" title={t.refresh} aria-label={t.refresh}
-          disabled={disabled} onClick={() => native.run("devices")}
-        >
-          <RefreshCw className={operation?.type === "devices" ? "animate-spin" : ""} />
-        </Button>
+        <RefreshDevices native={native} t={t} disabled={disabled} />
       </div>
       <Device native={native} t={t} direction="input" disabled={disabled} />
       <span>{t.recognition}</span>
-      <SegmentedControl
-        aria-label={t.recognition} disabled={disabled} value={recognition}
-        onValueChange={(value) => {
-          if (value && Object.hasOwn(languages, value)) setRecognition(value as Locale)
-        }}
-      >
-        {Object.entries(languages).map(([locale, label]) => (
-          <SegmentedControlItem key={locale} value={locale} lang={locale}>{label}</SegmentedControlItem>
-        ))}
-      </SegmentedControl>
+      <RecognitionLanguage t={t} recognition={recognition} setRecognition={setRecognition} disabled={disabled} />
+      <span>{t.draftMode}</span>
       <SegmentedControl
         aria-label={t.draftMode} disabled={disabled} value={options.clean ? "clean" : "verbatim"}
         onValueChange={(value) => value && setOptions({ ...options, clean: value === "clean" })}
@@ -124,20 +154,13 @@ export function SpeechControls({ native, t, recognition, setRecognition, start, 
         <SegmentedControlItem value="clean">{t.clean}</SegmentedControlItem>
         <SegmentedControlItem value="verbatim">{t.verbatim}</SegmentedControlItem>
       </SegmentedControl>
-      <Button disabled={disabled} onClick={start} data-agent-confirm={t.start}>
+      <Button className="record-button" disabled={disabled} onClick={start} data-agent-confirm={t.start}>
         <Mic />{t.start}
       </Button>
       <h2>{t.synthesis}</h2>
       <Device native={native} t={t} direction="output" disabled={disabled} />
-      <SegmentedControl
-        aria-label={t.speechLanguage} disabled={disabled} value={options.language}
-        onValueChange={(language) => {
-          if (language === "zh" || language === "en") setOptions({ ...options, language })
-        }}
-      >
-        <SegmentedControlItem value="zh">{t.chinese}</SegmentedControlItem>
-        <SegmentedControlItem value="en" lang="en">English</SegmentedControlItem>
-      </SegmentedControl>
+      <span>{t.speechLanguage}</span>
+      <SpeechLanguage native={native} t={t} disabled={disabled} />
       <Button variant="outline" disabled={disabled || !draft.trim()} onClick={() => native.run("speak", draft)} data-agent-confirm={t.speak}>
         <Volume2 />{t.speak}
       </Button>

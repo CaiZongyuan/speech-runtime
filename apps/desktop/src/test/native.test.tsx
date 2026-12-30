@@ -39,6 +39,101 @@ async function setup(poll: (id: number, job: number) => void) {
 }
 
 const empty = { listening: false, done: false, jsonl: "", levels: [] }
+
+const conversation = {
+  phase: "speaking", elapsed_ms: 65010, turns: 2, interruptions: 1, first_pcm_ms: 75,
+  input_levels: [0.35, 0.4], output_levels: [0.5],
+  messages: [
+    { id: 1, role: "user", text: "A private phrase", state: "final" },
+    { id: 2, role: "assistant", text: "An earlier response", state: "interrupted" },
+    { id: 3, role: "user", text: "Again", state: "final" },
+    { id: 4, role: "assistant", text: "A new reply", state: "partial" },
+  ],
+}
+
+test("realtime is opt-in, reports both channels and stops across routes without replacing the draft", async () => {
+  let pending = { job: 0, id: 0 }
+  const { user, draft, actions } = await setup((id, job) => {
+    if (pending.job) pending = { job, id }
+    else {
+      pending.job = job
+      respond(id, { ...empty, listening: true, job, realtime: conversation })
+    }
+  })
+  await user.type(draft, "Preserve this")
+  await user.click(screen.getByRole("link", { name: "Realtime" }))
+  await screen.findByRole("heading", { name: "Realtime" })
+  const labels = agent.snapshot().filter(entry => !entry.offPage && entry.component !== "more" && entry.component !== "closed")
+  for (const entry of labels) expect(entry.label, entry.component).toBeTruthy()
+  expect(labels.map(entry => entry.label)).toEqual(expect.arrayContaining([
+    "Response mode", "Microphone", "Speaker", "Speech language", "Recognition language", "Start conversation",
+  ]))
+  expect((await agent.act({ steps: [{ ref: "Start conversation", action: "press" }] })).ok).toBe(false)
+  expect(actions).toHaveLength(0)
+  await user.click(button("Start conversation"))
+  await screen.findByText("An earlier response")
+  expect(actions[0]).toEqual({
+    type: "realtime", language: "zh-Hans", speech_language: "zh", device: null, output_device: null,
+    terms: { dictionary: "", project: null }, responder: "echo", reply: "", endpoint: "", model: "",
+  })
+  expect(screen.getByText("Interrupted")).toBeTruthy()
+  expect(screen.getByText("01:05")).toBeTruthy()
+  expect(screen.getByText("75 ms")).toBeTruthy()
+  for (const name of ["Microphone levels", "Speaker levels"]) {
+    expect(screen.getByRole("img", { name }).querySelector('[data-signal="true"]')).toBeTruthy()
+  }
+  await user.click(screen.getByRole("link", { name: "Dictation" }))
+  expect((await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Draft" })).value).toBe("Preserve this")
+  expect(button("Start dictation").disabled).toBe(true)
+  await user.click(button("End conversation"))
+  await waitFor(() => expect(pending.id).toBeTruthy())
+  expect(actions).toContainEqual({ type: "stop", job: pending.job })
+  await act(async () => respond(pending.id, { ...empty, job: pending.job, done: true, stopped: true, realtime: conversation }))
+  await user.click(screen.getByRole("link", { name: "Realtime" }))
+  await screen.findByText("Conversation ended")
+  await user.click(screen.getByRole("tab", { name: "Transcript" }))
+  await user.click(button("Clear transcript"))
+  expect(screen.queryByText("A private phrase")).toBeNull()
+  expect(JSON.stringify(localStorage)).not.toMatch(/private|Again|reply/)
+})
+
+test("streaming requires a valid endpoint and model and omits the inactive fixed reply", async () => {
+  const { user, actions } = await setup((id, job) => respond(id, { ...empty, job, done: true, fault: "responder" }))
+  await user.click(screen.getByRole("link", { name: "Realtime" }))
+  const choices = await screen.findByRole("combobox", { name: "Response mode" })
+  await user.click(choices)
+  await user.click(await screen.findByRole("option", { name: "Fixed reply" }))
+  expect(button("Start conversation").disabled).toBe(true)
+  await user.type(screen.getByRole("textbox", { name: "Reply text" }), "confidential")
+  expect(button("Start conversation").disabled).toBe(false)
+  await user.click(choices)
+  await user.click(await screen.findByRole("option", { name: "Streaming model" }))
+  const url = screen.getByRole("textbox", { name: "Chat completions URL" })
+  await user.type(url, "http://example.org")
+  await user.type(screen.getByRole("textbox", { name: "Model ID" }), "my-model")
+  expect(button("Start conversation").disabled).toBe(true)
+  expect(actions).toHaveLength(0)
+  await user.clear(url)
+  await user.type(url, "http://localhost:11434/v1/chat/completions")
+  await user.click(button("Start conversation"))
+  expect((await screen.findByRole("alert")).textContent).toMatch(/endpoint/)
+  expect(actions[0]).toMatchObject({ responder: "http", model: "my-model", endpoint: "http://localhost:11434/v1/chat/completions", reply: "" })
+  expect(JSON.stringify(localStorage)).not.toMatch(/localhost|my-model|confidential/)
+  expect(button("Start conversation").disabled).toBe(false)
+})
+
+test("realtime rejects stale snapshots and clears the worker on pagehide", async () => {
+  let pending = { job: 0, id: 0 }
+  const { user, actions } = await setup((id, job) => { pending = { job, id } })
+  await user.click(screen.getByRole("link", { name: "Realtime" }))
+  await user.click(await screen.findByRole("button", { name: "Start conversation" }))
+  await waitFor(() => expect(pending.job).toBeTruthy())
+  await act(async () => window.dispatchEvent(new Event("pagehide")))
+  await act(async () => respond(pending.id, { ...empty, job: pending.job, realtime: conversation }))
+  expect(actions).toContainEqual({ type: "cancel", job: pending.job })
+  expect(screen.queryByText("A private phrase")).toBeNull()
+  expect(button("Start conversation").disabled).toBe(false)
+})
 const [partial, ...ending] = readFileSync("src/test/recognition-v1.jsonl", "utf8").trim().split(/\r?\n/)
 
 function withShortcutFeature() {

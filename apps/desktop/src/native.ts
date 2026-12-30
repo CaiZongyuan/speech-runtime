@@ -7,17 +7,37 @@ import { parseTrace, requestId, sendRequest, type Observation } from "./trace"
 const fault = z.enum([
   "asr_model", "tts_model", "device", "dictionary", "text", "language", "busy", "overrun",
   "trace_limit", "pressure", "asr", "tts", "worker", "stale", "bridge", "shortcut",
+  "responder", "realtime",
 ])
 type Fault = z.infer<typeof fault>
 export const shortcutKeys = ["F6", "F7", "F8", "F9"] as const
 const shortcutStatus = z.enum(["ready", "preparing", "listening", "finishing", "inserted", "cancelled", "protected"])
 const device = z.object({ name: z.string().max(1024), input: z.boolean(), output: z.boolean() })
+const peaks = z.array(z.number().min(0).max(1)).max(96)
+const realtime = z.object({
+  phase: z.enum(["preparing", "listening", "thinking", "speaking", "paused"]),
+  elapsed_ms: z.int().nonnegative(),
+  turns: z.int().nonnegative(),
+  interruptions: z.int().nonnegative(),
+  first_pcm_ms: z.number().nonnegative().nullable(),
+  input_levels: peaks,
+  output_levels: peaks,
+  messages: z.array(z.object({
+    id: z.int().nonnegative(),
+    role: z.enum(["user", "assistant"]),
+    text: z.string().max(8192),
+    state: z.enum(["partial", "final", "interrupted"]),
+  })).max(24),
+})
+export type RealtimeSnapshot = z.infer<typeof realtime>
+export type ReplyMode = "echo" | "fixed" | "http"
 const update = z.object({
   job: z.int(),
   done: z.boolean(),
   listening: z.boolean(),
   jsonl: z.string().max(256 * 1024),
-  levels: z.array(z.number().min(0).max(1)).max(96),
+  levels: peaks,
+  realtime: realtime.optional(),
   submitted: z.int().nonnegative().optional(),
   stopped: z.boolean().optional(),
   devices: z.array(device).max(256).optional(),
@@ -27,7 +47,7 @@ const update = z.object({
 })
 const ack = z.object({ job: z.int() })
 const response = z.union([z.object({ error: fault }), z.object({ result: z.unknown() })])
-type Task = "capture" | "speak" | "devices" | "shortcut"
+type Task = "capture" | "speak" | "devices" | "shortcut" | "realtime"
 type Operation = { job: number; type: Task; stopping: boolean; listening: boolean; shortcut?: z.infer<typeof shortcutStatus> }
 type Options = {
   key: typeof shortcutKeys[number]
@@ -37,6 +57,10 @@ type Options = {
   clean: boolean
   dictionary: string
   project: string
+  responder: ReplyMode
+  reply: string
+  endpoint: string
+  model: string
 }
 
 async function call(action: object, id?: number) {
@@ -58,18 +82,21 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
   const shortcutAvailable = !!document.querySelector('meta[name="speech-push-to-talk"][content="1"]')
   const [options, setOptions] = useState<Options>({
     input: null, output: null, language: "zh", clean: true, dictionary: "", project: "", key: "F8",
+    responder: "echo", reply: "", endpoint: "", model: "",
   })
   const [devices, setDevices] = useState<z.infer<typeof device>[]>([])
   const [operation, setOperation] = useState<Operation>()
-  const [error, setError] = useState<Fault>()
+  const [error, setError] = useState<{ task: Task | "clean"; reason: Fault }>()
   const [levels, setLevels] = useState<{ id: number; value: number }[]>([])
   const [submitted, setSubmitted] = useState<number>()
   const [stopped, setStopped] = useState(false)
   const [shortcutDraft, setShortcutDraft] = useState<string>()
+  const [conversation, setConversation] = useState<RealtimeSnapshot>()
   const active = useRef<number | null>(null)
 
   useEffect(() => {
     function disconnect() {
+      setConversation(undefined)
       const job = active.current
       if (job === null) return
       active.current = null
@@ -84,8 +111,8 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
     }
   }, [dispatch])
 
-  function report(reason: unknown) {
-    setError(fault.safeParse(reason).data ?? "bridge")
+  function report(task: Task | "clean", reason: unknown) {
+    setError({ task, reason: fault.safeParse(reason).data ?? "bridge" })
   }
 
   function terms() {
@@ -98,7 +125,7 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
       const result = await call({ type: "clean", text, terms: terms() })
       return z.object({ text: z.string() }).parse(result).text
     } catch (reason) {
-      report(reason)
+      report("clean", reason)
     }
   }
 
@@ -128,12 +155,24 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
         action = { type, language: recognition, device: options.input, terms: terms(), ...mode }
       } else if (type === "speak") {
         action = { type, language: options.language, device: options.output, text, terms: terms() }
+      } else if (type === "realtime") {
+        action = {
+          type, language: recognition, speech_language: options.language,
+          device: options.input, output_device: options.output, terms: terms(),
+          responder: options.responder,
+          reply: options.responder === "fixed" ? options.reply.trim() : "",
+          endpoint: options.responder === "http" ? options.endpoint.trim() : "",
+          model: options.responder === "http" ? options.model.trim() : "",
+        }
       }
       if (ack.parse(await call(action, job)).job !== job) throw "bridge"
+      if (active.current !== job) return
+      if (type === "realtime") setConversation(undefined)
       while (active.current === job) {
         const batch = update.parse(await call({ type: "poll", job }))
         if (active.current !== job) return
         if (batch.job !== job) throw "stale"
+        if (type === "realtime" && batch.realtime) setConversation(batch.realtime)
         if (type === "shortcut") {
           setOperation((current) => current?.job === job && current.shortcut !== batch.shortcut
             ? { ...current, shortcut: batch.shortcut } : current)
@@ -158,8 +197,8 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
         }
         if (batch.submitted !== undefined) setSubmitted(batch.submitted)
         if (batch.done) {
-          if (batch.fault) report(batch.fault)
-          else if (batch.stopped) setStopped(true)
+          if (batch.fault) report(type, batch.fault)
+          else if (batch.stopped) setStopped(type !== "realtime")
           else if (type === "devices") {
             if (!batch.devices) throw "bridge"
             setDevices(batch.devices)
@@ -173,7 +212,7 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
     } catch (reason) {
       if (active.current === job) {
         cancel(job)
-        report(reason)
+        report(type, reason)
       }
     } finally {
       if (active.current === job) {
@@ -193,13 +232,16 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
     } catch (reason) {
       if (active.current === job) {
         cancel(job)
-        report(reason)
+        report(operation?.type ?? "capture", reason)
       }
     }
   }
 
   return {
-    options, setOptions, devices, operation, error, levels, submitted, stopped, run, stop, clean,
+    options, setOptions, devices, operation, levels, submitted, stopped, run, stop, clean,
+    error: error?.task === "realtime" ? undefined : error?.reason,
+    liveError: error?.task === "realtime" || error?.task === "devices" ? error.reason : undefined,
+    conversation, clearConversation: () => setConversation(undefined),
     shortcutAvailable, shortcutDraft, clearShortcutDraft: () => setShortcutDraft(undefined),
   }
 }

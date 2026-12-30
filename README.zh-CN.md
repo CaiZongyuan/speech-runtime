@@ -36,7 +36,7 @@ target/release/speech tts --text "你好，欢迎使用本地语音。" --lang z
 target/release/speech cascade --file sample.wav --reply "已收到。" --output reply.wav
 ```
 
-`cascade` 对单个文件执行离线回复流程。[实时宿主](docs/LIVE.md)需要显式传入 `talk --mic` 才启用持续采播。[听写 API](docs/DICTATION.md) 支持手改保护和分作用域词典。[评估工具](docs/EVALUATION.md)可对已记录的观测独立评分。
+`cascade` 对单个文件执行离线回复流程。点击[桌面端实时对话](docs/DESKTOP.md#realtime)的「开始对话」或运行 [`talk --mic`](docs/LIVE.md) 启用持续采播。两者共用 Rust 全双工会话。桌面端默认在本机复述，也可以选择固定回复或手动配置流式模型。[听写 API](docs/DICTATION.md) 支持手改保护和分作用域词典。[评估工具](docs/EVALUATION.md)可对已记录的观测独立评分。
 
 ## 嵌入 SDK
 
