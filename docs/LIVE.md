@@ -1,19 +1,22 @@
 # Live microphone conversation
 
-The desktop `speech talk` host drives the public `DuplexSession` with 10 ms post-echo observations. Windows x64 headless tests use synthetic inputs, fake playback and injected synthesis. Physical microphone capture, echo suppression, playback, interruption latency, network streaming and a 60-minute soak still require separate runs. [Issue #4](https://github.com/CaiZongyuan/speech-runtime/issues/4) · [Core lifecycle](CORE.md#request-lifecycle)
+The [Realtime page](DESKTOP.md#realtime) and `speech talk` both call `speech_runtime::live::run`. Enable the `live` feature for managed desktop audio on Windows, macOS or Linux. The shared worker drives `DuplexSession` with 10 ms post-echo observations. Hosts supply model factories, a responder, a stop predicate and an event consumer. The event consumer runs on control workers and must return promptly. Keep text and diagnostics in the host. The SDK keeps inference and UI work off the device callbacks. [Public API](../crates/speech-runtime/src/live.rs) · [Core lifecycle](CORE.md#request-lifecycle)
+
+Windows x64 headless tests use synthetic inputs, fake playback and injected synthesis. Physical echo suppression, interruption latency and a 60-minute soak still need separate runs. [Issue #4](https://github.com/CaiZongyuan/speech-runtime/issues/4)
 
 ## Verify without devices or models
 
 Run from the repository root with the [local Rust toolchain](PLAN.md#local-development). The CLI tests exercise argument parsing, ASR revisions and withdrawal, a saturated capture queue, streaming mock synthesis, worker failure, pause, resume, cancellation and independent output and engine acknowledgements.
 
 ```sh
+cargo test --locked -p speech-runtime --features live live::
 cargo test --locked -p speech-cli --features engines live::
 cargo test --locked -p speech-cli --all-features
 cargo clippy --locked -p speech-cli --all-targets --all-features -- -D warnings
 cargo run --locked -p speech-cli --features engines -- talk --help
 ```
 
-The [synthetic controller test](../apps/speech-cli/src/live/tests.rs) drives the following sequence. Times are input sample offsets. The fake sink counts 24 kHz source frames.
+The [synthetic controller test](../crates/speech-runtime/src/live/tests.rs) drives the following sequence. Times are input sample offsets. The fake sink counts 24 kHz source frames.
 
 | Input time | Observation | Expected action or event |
 | --- | --- | --- |

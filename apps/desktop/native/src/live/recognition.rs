@@ -7,6 +7,25 @@ use speech_runtime::{
 use std::sync::atomic::Ordering;
 use std::{env, path::PathBuf, time::Duration};
 
+pub(super) fn config(dictionary: &Dictionary, project: Option<&str>) -> Result<SessionConfig> {
+    let hotwords = dictionary.asr_hints(project);
+    if hotwords.len() > 32 {
+        return Err("dictionary");
+    }
+    Ok(SessionConfig {
+        hotwords,
+        ..Default::default()
+    })
+}
+
+pub(super) fn model(language: Language) -> Result<TinyAsr> {
+    let models = env::var_os("SPEECH_TINYASR_MODELS")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or("asr_model")?;
+    TinyAsr::load(models, language, 1).map_err(|_| "asr_model")
+}
+
 pub(super) fn run(
     control: &Control,
     language: Language,
@@ -16,27 +35,15 @@ pub(super) fn run(
 ) -> Result<Output> {
     let dictionary = terms.load()?;
     let project = terms.project.as_deref();
-    let hotwords = dictionary.asr_hints(project);
-    if hotwords.len() > 32 {
-        return Err("dictionary");
-    }
+    let config = config(&dictionary, project)?;
     if control.stopping() || control.disconnected() {
         return Ok(Output::Stopped);
     }
-    let models = env::var_os("SPEECH_TINYASR_MODELS")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or("asr_model")?;
-    let engine = TinyAsr::load(models, language, 1).map_err(|_| "asr_model")?;
+    let engine = model(language)?;
     if control.stopping() || control.disconnected() {
         return Ok(Output::Stopped);
     }
-    let session = engine
-        .create_session(SessionConfig {
-            hotwords,
-            ..Default::default()
-        })
-        .map_err(|_| "asr_model")?;
+    let session = engine.create_session(config).map_err(|_| "asr_model")?;
     let mut capture = Capture::new(control, session, clean.then_some(&dictionary), project);
     if control.stopping() || control.disconnected() {
         return capture.cancel();

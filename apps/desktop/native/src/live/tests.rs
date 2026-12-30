@@ -8,7 +8,7 @@ pub(super) fn wait_for_worker(host: &Host) {
     }
 }
 
-fn request(host: &mut Host, action: Value) -> Value {
+pub(super) fn request(host: &mut Host, action: Value) -> Value {
     let message = json!({"version":1, "id":7, "command":{"op":"native", "action":action}});
     serde_json::from_str(&host.reply(&message.to_string())).unwrap()
 }

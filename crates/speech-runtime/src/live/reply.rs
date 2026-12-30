@@ -1,9 +1,8 @@
-use super::{Control, Job, Result, Voice};
-use serde_json::json;
-use speech_runtime::{
+use super::{Config, Control, Job, LiveEvent, Result};
+use crate::{
     SpeechError, Ticket,
     audio::{AudioError, PcmPlayer, RenderReference},
-    reply::synthesize_segment,
+    reply::{ReplyConfig, synthesize_segment},
     responder::{Responder, ResponseError},
     tts::{Segmenter, TtsEngine, TtsError, TtsEvent, TtsRequest},
 };
@@ -17,24 +16,20 @@ use std::{
 };
 
 pub(super) fn worker(
-    voice: &Voice,
+    config: &Config<'_>,
+    mut engine: impl TtsEngine,
     mut responder: Box<dyn Responder + Send>,
-    device: Option<&str>,
     jobs: Receiver<Job>,
     references: SyncSender<RenderReference>,
-    control: &Mutex<Control>,
-    ready: SyncSender<()>,
+    control: &Mutex<Control<'_>>,
 ) -> Result<()> {
-    let mut engine = voice.open()?;
-    ready.send(())?;
-    drop(ready);
     while let Ok(job) = jobs.recv() {
         let id = job.ticket.id();
         if job.ticket.is_cancelled() {
             control.lock().unwrap().release(id)?;
             continue;
         }
-        let (mut player, reference) = match PcmPlayer::open_with_reference(device) {
+        let (mut player, reference) = match PcmPlayer::open_with_reference(config.output_device) {
             Ok(pair) => pair,
             Err(error) => {
                 let mut state = control.lock().unwrap();
@@ -55,10 +50,14 @@ pub(super) fn worker(
             }
         } else {
             stream(&job, &mut *responder, control, |deltas| {
-                synthesize(voice, &mut engine, &job.ticket, deltas, |event| {
+                synthesize(&config.reply, &mut engine, &job.ticket, deltas, |event| {
                     let reserved = match &event {
                         TtsEvent::Pcm(chunk) => {
-                            let frames = chunk.samples.len().try_into()?;
+                            let frames = chunk
+                                .samples
+                                .len()
+                                .try_into()
+                                .map_err(|_| SpeechError::InvalidRange)?;
                             control.lock().unwrap().reserve(id, chunk.segment, frames)
                         }
                         TtsEvent::Word(word) => control.lock().unwrap().generated(word),
@@ -94,7 +93,10 @@ pub(super) fn worker(
             }
         }
         if let Ok(report) = &report {
-            state.log(json!({"type":"playback", "request":id, "report":report}));
+            state.log(LiveEvent::Playback {
+                request: id,
+                report,
+            });
         }
         result?;
         released?;
@@ -109,7 +111,7 @@ pub(super) fn worker(
 pub(super) fn stream(
     job: &Job,
     responder: &mut (dyn Responder + Send),
-    control: &Mutex<Control>,
+    control: &Mutex<Control<'_>>,
     consume: impl FnOnce(&Receiver<String>) -> Result<()>,
 ) -> Result<()> {
     let (send, receive) = sync_channel(16);
@@ -117,7 +119,9 @@ pub(super) fn stream(
     thread::scope(|scope| {
         let reader = scope.spawn(move || {
             let result = responder.stream(ticket, &job.text, &mut |delta| {
-                if ticket.is_cancelled() || control.lock().unwrap().token(ticket.id()).is_err() {
+                if ticket.is_cancelled()
+                    || control.lock().unwrap().token(ticket.id(), delta).is_err()
+                {
                     return Err(ResponseError::Cancelled);
                 }
                 send.send(delta.to_owned())
@@ -142,7 +146,7 @@ pub(super) fn stream(
 }
 
 pub(super) fn synthesize(
-    voice: &Voice,
+    voice: &ReplyConfig<'_>,
     engine: &mut impl TtsEngine,
     ticket: &Ticket,
     deltas: &Receiver<String>,
@@ -165,11 +169,15 @@ pub(super) fn synthesize(
             if ticket.is_cancelled() {
                 return Ok(());
             }
+            let spoken = voice
+                .dictionary
+                .spoken_input(&segment.text, voice.project)
+                .map_err(|_| "live pronunciation expansion failed")?;
             let request = TtsRequest {
                 request: ticket.id(),
                 segment: segment.id,
-                text: &segment.text,
-                language: &voice.lang,
+                text: &spoken,
+                language: voice.language,
                 seed: voice.seed,
             };
             let mut failure = None;

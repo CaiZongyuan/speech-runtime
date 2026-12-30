@@ -1,0 +1,400 @@
+use super::{Control, Host, Output, Result, Terms, recognition, synthesis};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use speech_runtime::{
+    Event, RequestId, SpeechError,
+    asr::{AsrEngine, Language},
+    audio::AudioError,
+    dictation::MAX_TEXT_BYTES,
+    live::{self, Error, LiveEvent},
+    reply::ReplyConfig,
+    responder::{EchoResponder, HttpResponder, MockResponder, Responder},
+    turn::{Action, BLOCK_MS},
+};
+use std::{collections::VecDeque, env, sync::atomic::Ordering, time::Duration};
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    #[default]
+    Echo,
+    Fixed,
+    Http,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Options {
+    language: String,
+    speech_language: String,
+    device: Option<u32>,
+    output_device: Option<u32>,
+    terms: Terms,
+    #[serde(default)]
+    responder: Mode,
+    #[serde(default)]
+    reply: String,
+    #[serde(default)]
+    endpoint: String,
+    #[serde(default)]
+    model: String,
+}
+
+// Compare the exact operator-configured destination before even reading a key.
+fn api_key(endpoint: &str, read: impl Fn(&str) -> Option<String>) -> Option<String> {
+    if read("SPEECH_HTTP_ENDPOINT").as_deref() != Some(endpoint) {
+        return None;
+    }
+    read("SPEECH_HTTP_API_KEY").filter(|key| !key.is_empty())
+}
+
+impl Options {
+    fn responder(&self) -> Result<Box<dyn Responder + Send>> {
+        match self.responder {
+            Mode::Echo => Ok(Box::new(EchoResponder)),
+            Mode::Fixed => {
+                if self.reply.trim().is_empty()
+                    || self.reply.len() > MAX_TEXT_BYTES
+                    || self.reply.contains('\0')
+                {
+                    return Err("text");
+                }
+                Ok(Box::new(MockResponder(self.reply.clone())))
+            }
+            Mode::Http => {
+                if self.endpoint.len() > 4096
+                    || self.endpoint.contains(['@', '#'])
+                    || self.model.len() > 256
+                    || self.model.chars().any(char::is_control)
+                {
+                    return Err("responder");
+                }
+                let key = api_key(&self.endpoint, |name| env::var(name).ok());
+                let client =
+                    HttpResponder::new(&self.endpoint, &self.model, key, Duration::from_secs(30))
+                        .map_err(|_| "responder")?;
+                Ok(Box::new(client))
+            }
+        }
+    }
+
+    pub(super) fn start(self, host: &mut Host, id: u32) -> Result<Value> {
+        let language: Language = self.language.parse().map_err(|_| "language")?;
+        if self.language != language.as_str()
+            || !matches!(self.speech_language.as_str(), "zh" | "en")
+        {
+            return Err("language");
+        }
+        let device = host.device(self.device, true)?;
+        let output = host.device(self.output_device, false)?;
+        let responder = self.responder()?;
+        let speech_language = self.speech_language;
+        host.start(id, move |control| {
+            {
+                let mut progress = control.progress.lock().map_err(|_| "worker")?;
+                if control.stopping() {
+                    return Ok(Output::Stopped);
+                }
+                progress.realtime = Some(Snapshot::default());
+            }
+            let dictionary = self.terms.load()?;
+            let project = self.terms.project.as_deref();
+            let session = recognition::config(&dictionary, project)?;
+            let config = live::Config {
+                duration: Duration::from_secs(3600),
+                device: device.as_deref(),
+                output_device: output.as_deref(),
+                minimum_rms: 0.015,
+                mic_delay_ms: None,
+                reply: ReplyConfig {
+                    language: &speech_language,
+                    seed: 42,
+                    dictionary: &dictionary,
+                    project,
+                },
+            };
+            let result = live::run(
+                config,
+                || {
+                    let engine =
+                        recognition::model(language).map_err(|e| Error::AsrSetup(e.into()))?;
+                    engine
+                        .create_session(session)
+                        .map_err(|_| Error::AsrSetup("asr_model".into()))
+                },
+                || synthesis::open(&speech_language).map_err(|e| Error::TtsSetup(e.into())),
+                responder,
+                || control.stopping() || control.disconnected(),
+                |event| publish(control, event),
+            );
+            let mut progress = control.progress.lock().map_err(|_| "worker")?;
+            progress.listening = false;
+            if let Some(snapshot) = &mut progress.realtime {
+                snapshot.finish();
+            }
+            match result {
+                Ok(report) if report.capture.stats.clock_discontinuities != 0 => Err("device"),
+                Ok(_) => Ok(Output::Finished),
+                Err(Error::Audio(AudioError::Cancelled)) => Ok(Output::Stopped),
+                Err(Error::AsrSetup(_) | Error::TtsSetup(_)) if control.stopping() => {
+                    Ok(Output::Stopped)
+                }
+                Err(error) => Err(fault(error)),
+            }
+        })
+    }
+}
+
+fn fault(error: Error) -> &'static str {
+    match error {
+        Error::AsrSetup(_) => "asr_model",
+        Error::TtsSetup(reason) if reason == "language" => "language",
+        Error::TtsSetup(_) => "tts_model",
+        Error::Asr(_) => "asr",
+        Error::Tts(_) => "tts",
+        Error::Responder(_) => "responder",
+        Error::InputPressure(_) => "pressure",
+        Error::Audio(AudioError::Overrun { .. }) => "overrun",
+        Error::Audio(AudioError::Visitor(_)) => "realtime",
+        Error::Audio(_) => "device",
+        _ => "realtime",
+    }
+}
+
+fn publish(control: &Control, event: LiveEvent<'_>) -> std::result::Result<(), SpeechError> {
+    let mut progress = control
+        .progress
+        .lock()
+        .map_err(|_| SpeechError::SchedulerClosed)?;
+    if control.cancelled.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    if matches!(event, LiveEvent::Levels { .. }) {
+        progress.listening = true;
+    }
+    if let Some(snapshot) = &mut progress.realtime {
+        snapshot.update(event);
+    }
+    Ok(())
+}
+
+const MAX_MESSAGES: usize = 24;
+const MAX_MESSAGE_BYTES: usize = 8192;
+const MAX_LEVELS: usize = 96;
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    #[default]
+    Preparing,
+    Listening,
+    Thinking,
+    Speaking,
+    Paused,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Partial,
+    Final,
+    Interrupted,
+}
+
+#[derive(Clone, Serialize)]
+struct Message {
+    id: u64,
+    role: &'static str,
+    text: String,
+    state: State,
+}
+
+impl Message {
+    // Limit only presentation. Never rewrite the text sent to the responder or TTS.
+    fn append(&mut self, text: &str) {
+        let remaining = MAX_MESSAGE_BYTES - self.text.len();
+        if text.len() <= remaining {
+            self.text.push_str(text);
+            return;
+        }
+        self.text
+            .push_str(&text[..text.floor_char_boundary(remaining)]);
+        self.text.truncate(
+            self.text
+                .floor_char_boundary(MAX_MESSAGE_BYTES - '…'.len_utf8()),
+        );
+        self.text.push('…');
+    }
+}
+
+#[derive(Clone, Default, Serialize)]
+pub(super) struct Snapshot {
+    phase: Phase,
+    elapsed_ms: u64,
+    turns: u64,
+    interruptions: u64,
+    first_pcm_ms: Option<u64>,
+    input_levels: VecDeque<f32>,
+    output_levels: VecDeque<f32>,
+    messages: VecDeque<Message>,
+    #[serde(skip)]
+    request: Option<RequestId>,
+    #[serde(skip)]
+    next_id: u64,
+    #[serde(skip)]
+    peaks: [f32; 2],
+}
+
+impl Snapshot {
+    fn levels(&mut self, input: f32, output: f32) {
+        if self.phase == Phase::Preparing {
+            self.phase = Phase::Listening;
+        }
+        self.elapsed_ms += BLOCK_MS;
+        self.peaks[0] = self.peaks[0].max(input);
+        self.peaks[1] = self.peaks[1].max(output);
+        if self.elapsed_ms.is_multiple_of(4 * BLOCK_MS) {
+            if self.input_levels.len() == MAX_LEVELS {
+                self.input_levels.pop_front();
+                self.output_levels.pop_front();
+            }
+            self.input_levels.push_back(self.peaks[0]);
+            self.output_levels.push_back(self.peaks[1]);
+            self.peaks = [0.; 2];
+        }
+    }
+
+    fn add(&mut self, role: &'static str) -> &mut Message {
+        if self.messages.len() == MAX_MESSAGES {
+            self.messages.pop_front();
+        }
+        self.next_id += 1;
+        self.messages.push_back_mut(Message {
+            id: self.next_id,
+            role,
+            text: String::new(),
+            state: State::Partial,
+        })
+    }
+
+    fn user(&mut self, text: &str, commit: bool) {
+        let draft = self
+            .messages
+            .back_mut()
+            .filter(|m| m.role == "user" && m.state == State::Partial);
+        if text.is_empty() {
+            if draft.is_some() {
+                self.messages.pop_back();
+            }
+            return;
+        }
+        let message = match draft {
+            Some(message) => message,
+            None => self.add("user"),
+        };
+        if message.text != text {
+            message.text.clear();
+            message.append(text);
+        }
+        if commit {
+            message.state = State::Final;
+        }
+    }
+
+    fn assistant(&mut self) -> Option<&mut Message> {
+        self.messages
+            .iter_mut()
+            .rev()
+            .find(|m| m.role == "assistant" && m.state == State::Partial)
+    }
+
+    fn end_reply(&mut self, state: State) {
+        if let Some(message) = self.assistant() {
+            message.state = state;
+        }
+        self.request = None;
+        self.phase = Phase::Listening;
+    }
+
+    fn decision(&mut self, action: Action, request: Option<RequestId>, text: &str) {
+        match action {
+            Action::Respond { .. } if !text.is_empty() => {
+                self.end_reply(State::Final);
+                self.user(text, true);
+                self.turns += 1;
+                self.first_pcm_ms = None;
+                self.request = request;
+                self.phase = Phase::Thinking;
+                self.add("assistant");
+            }
+            Action::Backchannel | Action::Resume => {
+                self.user("", false);
+                self.phase = if self.first_pcm_ms.is_some() {
+                    Phase::Speaking
+                } else {
+                    Phase::Thinking
+                };
+            }
+            Action::Interrupt => {
+                self.interruptions += 1;
+                self.end_reply(State::Interrupted);
+                self.user(text, false);
+            }
+            _ => {
+                if action == Action::Pause {
+                    self.phase = Phase::Paused;
+                }
+                self.user(text, false);
+            }
+        }
+    }
+
+    fn update(&mut self, event: LiveEvent<'_>) {
+        match event {
+            LiveEvent::Levels { input, output } => self.levels(input, output),
+            LiveEvent::Decision {
+                action,
+                request,
+                text,
+                ..
+            } => self.decision(action, request, text),
+            LiveEvent::Delta { request, text } if self.request == Some(request) => {
+                if let Some(message) = self.assistant() {
+                    message.append(text);
+                }
+            }
+            LiveEvent::FirstPcm { request, elapsed } if self.request == Some(request) => {
+                self.first_pcm_ms = Some(elapsed.as_millis() as u64);
+                if self.phase != Phase::Paused {
+                    self.phase = Phase::Speaking;
+                }
+            }
+            LiveEvent::Scheduler {
+                event: Event::Invalidated(id),
+                ..
+            } if self.request == Some(id) => {
+                self.end_reply(State::Interrupted);
+            }
+            LiveEvent::Playback { request, report } if self.request == Some(request) => {
+                self.end_reply(if report.stats.cancelled {
+                    State::Interrupted
+                } else {
+                    State::Final
+                });
+            }
+            _ => (),
+        }
+    }
+
+    fn finish(&mut self) {
+        self.end_reply(State::Interrupted);
+        for message in &mut self.messages {
+            if message.state == State::Partial {
+                message.state = State::Interrupted;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

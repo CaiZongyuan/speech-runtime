@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod realtime;
 mod recognition;
 #[cfg(all(windows, feature = "push-to-talk"))]
 mod shortcut;
@@ -51,6 +52,7 @@ impl Terms {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Action {
     Devices {},
+    Realtime(realtime::Options),
     #[cfg(all(windows, feature = "push-to-talk"))]
     Shortcut {
         key: shortcut::Key,
@@ -114,6 +116,7 @@ struct Control {
 
 struct Progress {
     polled: Instant,
+    realtime: Option<realtime::Snapshot>,
     #[cfg(all(windows, feature = "push-to-talk"))]
     shortcut: Option<shortcut::Status>,
     listening: bool,
@@ -129,6 +132,7 @@ impl Control {
             playback: OnceLock::new(),
             progress: Mutex::new(Progress {
                 polled: Instant::now(),
+                realtime: None,
                 #[cfg(all(windows, feature = "push-to-talk"))]
                 shortcut: None,
                 listening: false,
@@ -151,6 +155,7 @@ impl Control {
         if let Ok(mut progress) = self.progress.lock() {
             progress.jsonl = String::new();
             progress.levels.clear();
+            progress.realtime = None;
         }
     }
 
@@ -186,6 +191,7 @@ impl Host {
 
     fn dispatch(&mut self, id: u32, action: Action) -> Result<Value> {
         match action {
+            Action::Realtime(options) => options.start(self, id),
             #[cfg(all(windows, feature = "push-to-talk"))]
             Action::Shortcut {
                 key,
@@ -309,12 +315,16 @@ impl Host {
         let jsonl = std::mem::take(&mut progress.jsonl);
         let levels = progress.levels.drain(..).collect::<Vec<_>>();
         let listening = progress.listening;
+        let realtime = progress.realtime.clone();
         #[cfg(all(windows, feature = "push-to-talk"))]
         let shortcut = progress.shortcut;
         drop(progress);
         let mut result = json!({
             "job": id, "done": finished, "listening": listening, "jsonl": jsonl, "levels": levels,
         });
+        if let Some(snapshot) = realtime {
+            result["realtime"] = json!(snapshot);
+        }
         #[cfg(all(windows, feature = "push-to-talk"))]
         if let Some(status) = shortcut {
             result["shortcut"] = json!(status);

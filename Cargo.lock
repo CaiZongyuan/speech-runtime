@@ -1490,6 +1490,7 @@ dependencies = [
  "speech-dictation",
  "speech-models",
  "speech-tts",
+ "thiserror 2.0.27",
  "ureq",
 ]
 

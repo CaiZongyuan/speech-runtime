@@ -360,7 +360,7 @@ Windows 桌面应用采用 **Longbridge Native Shell（NSH）+ WebView2**。NSH 
 
 | 分区 | 首批可用流程 | 后续能力 |
 | --- | --- | --- |
-| Playground | Speech to Text 验证 M1 的实时修订、Clean 预览、手改保护、审阅和提交 | 独立播放通过后接入 Text to Speech，M2 级联接入 Voice Conversation |
+| Playground | 听写、整理预览、手改保护、审阅、提交和草稿朗读。[实时对话](DESKTOP.md#realtime) 与 CLI 共用 M2 运行时，支持本地复述、固定回复或流式模型。 | 真机打断、回声和播放延迟实测 |
 | Library | 听写需要的 Models 和 Dictionary | 合成使用的 Voices |
 | Developer | 随 Trace 和设备数据逐步开放 Live Events 与 Audio Inspector | Benchmarks 和 Replay 复用 CLI 产物 |
 | Settings | Audio Devices | 全局输入的 Shortcuts 和可选集成的 Providers |

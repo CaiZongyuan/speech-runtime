@@ -36,7 +36,7 @@ target/release/speech tts --text "你好，欢迎使用本地语音。" --lang z
 target/release/speech cascade --file sample.wav --reply "已收到。" --output reply.wav
 ```
 
-`cascade` processes a single file with an offline responder. For continuous capture and playback, the [live host](docs/LIVE.md) requires explicit `talk --mic`. The [dictation API](docs/DICTATION.md) supports protected edits and scoped vocabulary. The [evaluation tools](docs/EVALUATION.md) score recorded observations.
+`cascade` processes a single file with an offline responder. For continuous capture and playback, choose **Start conversation** in [Desktop Realtime](docs/DESKTOP.md#realtime) or use [`talk --mic`](docs/LIVE.md). Both hosts embed the same full-duplex worker. The [dictation API](docs/DICTATION.md) supports protected edits and scoped vocabulary. The [evaluation tools](docs/EVALUATION.md) score recorded observations.
 
 ## Embed the SDK
 

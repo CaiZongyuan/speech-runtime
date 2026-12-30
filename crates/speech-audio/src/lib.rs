@@ -272,17 +272,32 @@ pub fn visit_mic_16k(
 pub fn visit_mic_16k_timed(
     duration: Duration,
     device_id: Option<&str>,
+    visit: impl FnMut(&[f32], Instant) -> Result<(), AudioError>,
+) -> Result<AudioReport, AudioError> {
+    visit_mic_16k_until(duration, device_id, || false, visit)
+}
+
+/// Check for cancellation on the capture worker, even when a stalled device
+/// supplies no input. The stop predicate never runs on the audio callback.
+pub fn visit_mic_16k_until(
+    duration: Duration,
+    device_id: Option<&str>,
+    stopped: impl Fn() -> bool,
     mut visit: impl FnMut(&[f32], Instant) -> Result<(), AudioError>,
 ) -> Result<AudioReport, AudioError> {
     let frames = wav::recording_frames(duration)?;
+    if stopped() {
+        return Err(AudioError::Cancelled);
+    }
     let endpoint = Endpoint::open(Direction::Input, device_id)?;
-    let stats = dispatch!(endpoint, capture, frames, &mut visit)?;
+    let stats = dispatch!(endpoint, capture, frames, &stopped, &mut visit)?;
     Ok(endpoint.report(wav::RATE, frames, false, stats))
 }
 
 fn capture<T>(
     endpoint: &Endpoint,
     wav_frames: u64,
+    stopped: &impl Fn() -> bool,
     visit: &mut impl FnMut(&[f32], Instant) -> Result<(), AudioError>,
 ) -> Result<StreamStats, AudioError>
 where
@@ -305,11 +320,19 @@ where
     )?;
     stream.play()?;
     let mut first = 0;
-    capture_queue(config, frames, wav_frames, rx, &mut monitor, |samples| {
-        let captured = clock.at(first)?;
-        first += samples.len() as u64;
-        visit(samples, captured)
-    })?;
+    capture_queue(
+        config,
+        frames,
+        wav_frames,
+        rx,
+        &mut monitor,
+        stopped,
+        |samples| {
+            let captured = clock.at(first)?;
+            first += samples.len() as u64;
+            visit(samples, captured)
+        },
+    )?;
     monitor.finish(stream)
 }
 
@@ -319,6 +342,7 @@ fn capture_queue<T: Sample>(
     wav_frames: u64,
     mut rx: Consumer<T>,
     monitor: &mut Monitor,
+    stopped: &impl Fn() -> bool,
     visit: impl FnMut(&[f32]) -> Result<(), AudioError>,
 ) -> Result<(), AudioError>
 where
@@ -333,7 +357,12 @@ where
         wav_frames,
         |mono| {
             buffer.resize(mono.len() * channels, T::EQUILIBRIUM);
-            monitor.wait_for(|_| rx.pop_entire_slice(&mut buffer).ok())?;
+            monitor.wait_for(|_| {
+                if stopped() {
+                    return Some(Err(AudioError::Cancelled));
+                }
+                rx.pop_entire_slice(&mut buffer).ok().map(Ok)
+            })??;
             let samples = buffer.iter().map(|&sample| Ok(f32::from_sample(sample)));
             wav::downmix(mono, channels, samples)
         },

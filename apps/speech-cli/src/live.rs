@@ -1,31 +1,15 @@
-//! Desktop microphone host. The input visitor owns DSP and the turn clock.
-mod control;
-mod input;
-mod reply;
-#[cfg(test)]
-mod tests;
-
+//! CLI presentation and opt-in trace recording for the managed duplex session.
 use super::{Result, print_json, recognition::Decoder, synthesis::Voice};
 use clap::Args;
-use control::{Control, Job};
-use input::Utterance;
-use serde_json::json;
+use serde_json::{Value, json};
 use speech_runtime::{
-    asr::AsrEventKind,
-    audio::{self, AudioError, EchoCanceller, RenderReference},
+    SpeechError,
+    live::{self, LiveEvent},
+    reply::ReplyConfig,
     responder::{MockResponder, Responder},
-    turn::{BLOCK_MS, voiced_16k},
+    turn::{Action, POLICY_VERSION},
 };
-use std::{
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
-    },
-    task::Poll,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::mpsc::sync_channel, thread, time::Duration};
 
 #[derive(Args)]
 pub struct Talk {
@@ -93,125 +77,56 @@ impl Talk {
     }
 }
 
-fn recognize(
-    decoder: &Decoder,
-    input: Receiver<[f32; 160]>,
-    output: SyncSender<AsrEventKind>,
-    ready: SyncSender<()>,
-    stop: &AtomicBool,
-) -> Result<()> {
-    let mut session = decoder.open(&decoder.terms.load()?)?;
-    ready.send(())?;
-    drop(ready);
-    for block in input {
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        for event in session.push(&block)? {
-            match output.try_send(event.kind) {
-                Ok(()) => (),
-                Err(TrySendError::Full(_)) => return Err("live ASR event queue full".into()),
-                Err(TrySendError::Disconnected(_)) => return Ok(()),
+fn trace_row(event: LiveEvent<'_>, show_text: bool) -> Option<Value> {
+    Some(match event {
+        LiveEvent::Recognition { at_ms, update } if show_text => json!({
+            "type":"recognition", "at_ms":at_ms, "update":update,
+        }),
+        LiveEvent::Decision {
+            observation,
+            action,
+            request,
+            submitted_source_frames,
+            ..
+        } if action != Action::Wait => json!({
+            "type":"action", "at_ms":observation.at_ms, "policy":POLICY_VERSION,
+            "action":action, "request":request, "submitted_source_frames":submitted_source_frames,
+        }),
+        LiveEvent::Scheduler {
+            at_ms,
+            event,
+            submitted_source_frames,
+        } => json!({
+            "type":"scheduler", "at_ms":at_ms, "event":event,
+            "submitted_source_frames":submitted_source_frames,
+        }),
+        LiveEvent::Generated { at_ms, word } => {
+            let mut row = json!({
+                "type":"generated_word", "at_ms":at_ms, "request":word.request,
+                "segment":word.segment, "index":word.index, "start_s":word.start_s, "end_s":word.end_s,
+            });
+            if show_text {
+                row["text"] = Value::String(word.text.clone());
             }
+            row
         }
-    }
-    session.cancel()?;
-    Ok(())
-}
-
-struct Capture {
-    echo: EchoCanceller,
-    reference: Option<RenderReference>,
-    references: Receiver<RenderReference>,
-    audio: SyncSender<[f32; 160]>,
-    recognition: Receiver<AsrEventKind>,
-    utterance: Utterance,
-    frame: u64,
-    reference_blocks: u64,
-    late_reference_blocks: u64,
-}
-
-impl Capture {
-    fn clean(&mut self, samples: &[f32], capture: Instant) -> Result<[f32; 160]> {
-        let mut input = [0.; 160];
-        input[..samples.len()].copy_from_slice(samples);
-        let mut render = [0.; 160];
-        let mut delay = 0;
-        loop {
-            if self.reference.is_none() {
-                self.reference = self.references.try_recv().ok();
-            }
-            let Some(reference) = &mut self.reference else {
-                break;
+        LiveEvent::Delivery { at_ms, word } => {
+            let kind = if word.rendered_end_frame.is_some() {
+                "rendered_word"
+            } else {
+                "unconfirmed_word"
             };
-            match reference.try_next_16k()? {
-                Poll::Pending => break,
-                Poll::Ready(None) => self.reference = None,
-                Poll::Ready(Some(block)) => {
-                    if block.predicted_playback < capture {
-                        self.late_reference_blocks += 1;
-                    }
-                    delay = block
-                        .predicted_playback
-                        .saturating_duration_since(capture)
-                        .as_millis()
-                        .try_into()?;
-                    render = block.samples;
-                    self.reference_blocks += 1;
-                    break;
-                }
-            }
+            json!({
+                "type":kind, "at_ms":at_ms, "request":word.request,
+                "segment":word.segment, "index":word.index,
+                "estimated_end_frame_24k":word.rendered_end_frame,
+            })
         }
-        let mut clean = self.echo.process(self.frame, delay, &render, &input)?;
-        for sample in &mut clean {
-            *sample = sample.clamp(-1., 1.);
+        LiveEvent::Playback { request, report } => {
+            json!({"type":"playback", "request":request, "report":report})
         }
-        Ok(clean)
-    }
-
-    fn tick(
-        &mut self,
-        args: &Talk,
-        control: &Mutex<Control>,
-        samples: &[f32],
-        captured: Instant,
-    ) -> Result<()> {
-        let capture = args.mic_delay_ms.map_or(captured, |ms| {
-            Instant::now() - Duration::from_millis(u64::from(ms))
-        });
-        let block = self.clean(samples, capture)?;
-        let at_ms = self.frame / 160 * BLOCK_MS;
-        let voiced = voiced_16k(&block, args.minimum_rms);
-        if voiced {
-            self.utterance
-                .voice(at_ms, control.lock().unwrap().replying());
-        }
-        for event in self.recognition.try_iter() {
-            if args.show_text {
-                control.lock().unwrap().log(json!({
-                    "type":"recognition", "at_ms":at_ms, "update":event,
-                }));
-            }
-            self.utterance.update(event);
-        }
-        let (evidence, eou, text) = self.utterance.observation();
-        {
-            let mut state = control.lock().unwrap();
-            if state.stopped() {
-                return Err("reply worker stopped".into());
-            }
-            if state.trace_failed {
-                return Err("live event output unavailable".into());
-            }
-            let action = state.observe(at_ms, voiced, evidence, eou, text)?;
-            self.utterance.advance(action, at_ms, state.replying());
-        }
-        self.audio
-            .try_send(block)
-            .map_err(|error| format!("live ASR at frame {}: {error}", self.frame))?;
-        self.frame += 160;
-        Ok(())
-    }
+        _ => return None,
+    })
 }
 
 pub fn run(args: Talk) -> Result<()> {
@@ -223,22 +138,17 @@ pub fn run(args: Talk) -> Result<()> {
     }
     let duration = Duration::try_from_secs_f64(args.seconds)?;
     let responder = args.responder()?;
-    let (audio, input) = sync_channel(100);
-    let (output, recognition) = sync_channel(64);
-    let (reference_tx, references) = sync_channel(2);
-    let (jobs, requests) = sync_channel(1);
+    let dictionary = args.decoder.terms.load()?;
     let (trace, events) = sync_channel(128);
-    let (ready, startup) = sync_channel(2);
-    let mut control = Control::new(jobs, trace)?;
-    control.show_text = args.show_text;
     let recorder = args
         .turn_trace
         .as_deref()
         .map(|path| crate::turn_trace::Recorder::new(path, false))
         .transpose()?;
+    let mut turns = None;
     let control_log = recorder.map(|mut writer| {
         let (sender, receiver) = sync_channel(256);
-        control.turns = Some(sender);
+        turns = Some(sender);
         thread::spawn(move || {
             for (observation, action) in receiver {
                 writer
@@ -248,83 +158,68 @@ pub fn run(args: Talk) -> Result<()> {
             Ok::<_, String>(writer)
         })
     });
-    let control = Mutex::new(control);
-    let mut capture = Capture {
-        echo: EchoCanceller::new()?,
-        reference: None,
-        references,
-        audio,
-        recognition,
-        utterance: Utterance::default(),
-        frame: 0,
-        reference_blocks: 0,
-        late_reference_blocks: 0,
-    };
     let logger = thread::spawn(move || {
         for event in events {
             print_json(&event).map_err(|e| e.to_string())?;
         }
         Ok::<_, String>(())
     });
-    let stop_asr = AtomicBool::new(false);
-    let (result, stopped, blocks, recognition, playback) = thread::scope(|scope| {
-        let asr_ready = ready.clone();
-        let stopping = &stop_asr;
-        let decoder = &args.decoder;
-        let asr = scope.spawn(move || {
-            recognize(decoder, input, output, asr_ready, stopping).map_err(|e| e.to_string())
-        });
-        let controller = &control;
-        let voice = &args.voice;
-        let device = args.output_device.as_deref();
-        let worker = scope.spawn(move || {
-            reply::worker(
-                voice,
-                responder,
-                device,
-                requests,
-                reference_tx,
-                controller,
-                ready,
-            )
-            .map_err(|e| e.to_string())
-        });
-        let result = if startup.recv().is_ok() && startup.recv().is_ok() {
-            audio::visit_mic_16k_timed(duration, args.device.as_deref(), |samples, captured| {
-                if asr.is_finished() || worker.is_finished() {
-                    return Err(AudioError::Visitor("live worker exited".into()));
-                }
-                capture
-                    .tick(&args, &control, samples, captured)
-                    .map_err(|e| AudioError::Visitor(e.to_string()))
-            })
-        } else {
-            Err(AudioError::Visitor("live worker failed to start".into()))
-        };
-        stop_asr.store(true, Ordering::Release);
-        let stopped = control.lock().unwrap().stop();
-        let blocks = (capture.reference_blocks, capture.late_reference_blocks);
-        drop(capture);
-        (result, stopped, blocks, asr.join(), worker.join())
-    });
-    let state = control.into_inner().unwrap();
-    let settled = state.idle();
-    let trace_failed = state.trace_failed;
-    drop(state);
+    let result = live::run(
+        live::Config {
+            duration,
+            device: args.device.as_deref(),
+            output_device: args.output_device.as_deref(),
+            minimum_rms: args.minimum_rms,
+            mic_delay_ms: args.mic_delay_ms,
+            reply: ReplyConfig {
+                language: &args.voice.lang,
+                seed: args.voice.seed,
+                dictionary: &dictionary,
+                project: args.decoder.terms.project.as_deref(),
+            },
+        },
+        || {
+            args.decoder
+                .open(&dictionary)
+                .map_err(|e| live::Error::AsrSetup(e.to_string()))
+        },
+        || {
+            args.voice
+                .open()
+                .map_err(|e| live::Error::TtsSetup(e.to_string()))
+        },
+        responder,
+        || false,
+        move |event| {
+            if let LiveEvent::Decision {
+                observation,
+                action,
+                ..
+            } = &event
+                && let Some(sender) = &turns
+            {
+                sender
+                    .try_send((*observation, *action))
+                    .map_err(|_| SpeechError::Backpressure)?;
+            }
+            if let Some(row) = trace_row(event, args.show_text) {
+                trace.try_send(row).map_err(|_| SpeechError::Backpressure)?;
+            }
+            Ok(())
+        },
+    );
     let recorder = control_log
         .map(|handle| handle.join().map_err(|_| "policy trace worker panicked")?)
         .transpose()?;
     logger.join().map_err(|_| "live trace worker panicked")??;
-    recognition.map_err(|_| "live ASR worker panicked")??;
-    playback.map_err(|_| "live reply worker panicked")??;
-    stopped?;
-    let report = result?;
-    if !settled || trace_failed {
-        return Err("incomplete live shutdown or event stream".into());
-    }
+    let live::Report {
+        capture: report,
+        reference_blocks,
+        late_reference_blocks,
+    } = result?;
     print_json(
-        &json!({"type":"capture", "report":report, "reference_blocks":blocks.0,
-            "late_reference_blocks":blocks.1,
+        &json!({"type":"capture", "report":report, "reference_blocks":reference_blocks,
+            "late_reference_blocks":late_reference_blocks,
             "estimated_mic_delay_ms":args.mic_delay_ms}),
     )?;
     if report.stats.clock_discontinuities != 0 {
@@ -334,4 +229,69 @@ pub fn run(args: Talk) -> Result<()> {
         writer.finish()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cli, Command};
+    use clap::Parser;
+    use speech_runtime::{RequestId, SegmentId, asr::AsrEventKind, tts::GeneratedWord};
+
+    #[test]
+    fn talk_requires_mic_and_accepts_a_local_reply() {
+        assert!(Cli::try_parse_from(["speech", "talk", "--seconds", "1"]).is_err());
+        let cli = Cli::try_parse_from([
+            "speech",
+            "talk",
+            "--mic",
+            "--show-text",
+            "--reply",
+            "好。继续",
+        ])
+        .unwrap();
+        let Command::Talk(args) = cli.command else {
+            panic!()
+        };
+        assert!(args.responder().is_ok());
+        assert!(args.show_text);
+        assert_eq!(args.reply.as_deref(), Some("好。继续"));
+    }
+
+    #[test]
+    fn trace_text_requires_explicit_opt_in() {
+        let word = GeneratedWord {
+            request: RequestId::new(1, 1),
+            segment: SegmentId(1),
+            index: 0,
+            text: "private".into(),
+            start_s: 0.,
+            end_s: 0.2,
+        };
+        let generated = || LiveEvent::Generated {
+            at_ms: 10,
+            word: &word,
+        };
+        assert!(trace_row(generated(), false).unwrap().get("text").is_none());
+        assert_eq!(trace_row(generated(), true).unwrap()["text"], "private");
+        let recognition = || LiveEvent::Recognition {
+            at_ms: 20,
+            update: &AsrEventKind::Final,
+        };
+        assert!(trace_row(recognition(), false).is_none());
+        assert_eq!(
+            trace_row(recognition(), true).unwrap()["type"],
+            "recognition"
+        );
+        assert!(
+            trace_row(
+                LiveEvent::Delta {
+                    request: word.request,
+                    text: "private"
+                },
+                true
+            )
+            .is_none()
+        );
+    }
 }

@@ -1,5 +1,10 @@
 //! Public, host-driven speech runtime.
 pub mod duplex;
+#[cfg(all(
+    feature = "live",
+    any(target_os = "windows", target_os = "linux", target_os = "macos")
+))]
+pub mod live;
 pub mod reply;
 pub mod responder;
 mod scheduler;

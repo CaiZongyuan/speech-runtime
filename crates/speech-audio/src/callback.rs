@@ -590,6 +590,32 @@ mod tests {
     }
 
     #[test]
+    fn stop_during_a_stalled_capture_does_not_need_another_callback() {
+        let config = cpal::StreamConfig {
+            channels: 1,
+            sample_rate: 16_000,
+            buffer_size: cpal::BufferSize::Default,
+        };
+        let (_capture, _, mut monitor) = stream_state(1, 16_000, 160, 160);
+        let (_tx, rx) = RingBuffer::<f32>::new(160);
+        let polls = std::cell::Cell::new(0);
+        let stopped = || {
+            polls.set(polls.get() + 1);
+            polls.get() == 2
+        };
+        let result = crate::capture_queue(
+            config,
+            160,
+            160,
+            rx,
+            &mut monitor,
+            &stopped,
+            |_| unreachable!(),
+        );
+        assert!(matches!(result, Err(AudioError::Cancelled)));
+    }
+
+    #[test]
     fn stereo_capture_to_mono_wav_to_stereo_render() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("roundtrip.wav");
@@ -605,13 +631,21 @@ mod tests {
             capture.capture(&mut tx, &block, input(i * 10));
         }
         crate::wav::save(&path, |writer| {
-            crate::capture_queue(config, 4800, 1600, rx, &mut input_monitor, |mono| {
-                assert_eq!(mono.len(), 160);
-                for &sample in mono {
-                    writer.write_sample(i16::from_sample(sample))?;
-                }
-                Ok(())
-            })
+            crate::capture_queue(
+                config,
+                4800,
+                1600,
+                rx,
+                &mut input_monitor,
+                &|| false,
+                |mono| {
+                    assert_eq!(mono.len(), 160);
+                    for &sample in mono {
+                        writer.write_sample(i16::from_sample(sample))?;
+                    }
+                    Ok(())
+                },
+            )
         })
         .unwrap();
         assert_eq!(input_monitor.completed.unwrap().audio_frames, 4800);

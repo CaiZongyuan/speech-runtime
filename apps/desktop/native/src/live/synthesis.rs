@@ -14,7 +14,7 @@ fn path(name: &str) -> Result<PathBuf> {
 }
 
 #[allow(unsafe_code)]
-fn open(language: &str) -> Result<NeuTts> {
+pub(super) fn open(language: &str) -> Result<NeuTts> {
     let config = NeuTtsConfig {
         library: path("TTS_LIBRARY")?,
         backbone: path("TTS_BACKBONE")?,
