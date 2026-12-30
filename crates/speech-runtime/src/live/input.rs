@@ -1,4 +1,4 @@
-use speech_runtime::{
+use crate::{
     asr::{AsrEventKind, Word},
     turn::{Action, BLOCK_MS, Evidence, Thresholds},
 };

@@ -1,16 +1,16 @@
-use super::Result;
-use serde_json::{Value, json};
-use speech_runtime::{
+use super::{LiveEvent, Result};
+use crate::{
     Event, Receipt, RequestId, SegmentId, SessionId, SpeechError, Ticket,
     audio::PlaybackCancellation,
     duplex::DuplexSession,
     tts::GeneratedWord,
-    turn::{Action, Evidence, Observation, POLICY_VERSION, Thresholds},
+    turn::{Action, Evidence, Thresholds},
     words::{WordDelivery, WordPlayback},
 };
-use std::{collections::VecDeque, sync::mpsc::SyncSender};
+use std::{collections::VecDeque, sync::mpsc::SyncSender, time::Instant};
 
 const MAX_PENDING: usize = 64;
+type Observer<'a> = dyn FnMut(LiveEvent<'_>) -> std::result::Result<(), SpeechError> + Send + 'a;
 
 pub(super) struct Job {
     pub ticket: Ticket,
@@ -53,35 +53,36 @@ struct Output<S> {
 
 /// Shared only for short scheduler operations. No model call, channel wait,
 /// device operation or stdout write runs with the controller locked.
-pub(super) struct Control<S = PlaybackCancellation> {
+pub(super) struct Control<'a, S = PlaybackCancellation> {
     session: DuplexSession,
     jobs: Option<SyncSender<Job>>,
     waiting: Option<Job>,
     output: Option<Output<S>>,
-    trace: SyncSender<Value>,
-    pub(super) turns: Option<SyncSender<(Observation, Action)>>,
+    observe: Box<Observer<'a>>,
+    committed: Option<Instant>,
     pub trace_failed: bool,
-    pub show_text: bool,
     at_ms: u64,
 }
 
-impl<S: SinkControl> Control<S> {
-    pub fn new(jobs: SyncSender<Job>, trace: SyncSender<Value>) -> Result<Self> {
+impl<'a, S: SinkControl> Control<'a, S> {
+    pub fn new(
+        jobs: SyncSender<Job>,
+        observe: impl FnMut(LiveEvent<'_>) -> std::result::Result<(), SpeechError> + Send + 'a,
+    ) -> Result<Self> {
         Ok(Self {
             session: DuplexSession::new(SessionId(1), Thresholds::default(), MAX_PENDING)?,
             jobs: Some(jobs),
             waiting: None,
             output: None,
-            trace,
-            turns: None,
+            observe: Box::new(observe),
+            committed: None,
             trace_failed: false,
-            show_text: false,
             at_ms: 0,
         })
     }
 
-    pub fn log(&mut self, value: Value) {
-        if self.trace.try_send(value).is_err() {
+    pub fn log(&mut self, event: LiveEvent<'_>) {
+        if (self.observe)(event).is_err() {
             self.trace_failed = true;
         }
     }
@@ -105,16 +106,6 @@ impl<S: SinkControl> Control<S> {
         self.at_ms = at_ms;
         self.progress()?;
         let step = self.session.observe(at_ms, voiced, evidence, eou)?;
-        if self
-            .turns
-            .as_ref()
-            .is_some_and(|turns| turns.try_send((step.observation, step.action)).is_err())
-        {
-            self.trace_failed = true;
-        }
-        if step.action == Action::Wait {
-            return Ok(step.action);
-        }
         if let Some(output) = &self.output
             && Some(output.request) == step.request
         {
@@ -129,10 +120,16 @@ impl<S: SinkControl> Control<S> {
             .as_ref()
             .filter(|out| Some(out.request) == step.request)
             .map(|out| out.sink.cursor());
-        self.log(
-            json!({"type":"action", "at_ms":at_ms, "policy":POLICY_VERSION,
-            "action":step.action, "request":step.request, "submitted_source_frames":cursor}),
-        );
+        self.log(LiveEvent::Decision {
+            observation: step.observation,
+            action: step.action,
+            request: step.request,
+            submitted_source_frames: cursor,
+            text,
+        });
+        if step.action == Action::Wait {
+            return Ok(step.action);
+        }
         if let Action::Respond { .. } = step.action {
             let ticket = self.session.active().ok_or("missing live reply")?.clone();
             // Evidence can be withdrawn by a later provisional revision.
@@ -145,6 +142,7 @@ impl<S: SinkControl> Control<S> {
                 }
                 return Ok(step.action);
             }
+            self.committed = Some(Instant::now());
             self.waiting = Some(Job {
                 ticket,
                 text: text.to_owned(),
@@ -168,10 +166,11 @@ impl<S: SinkControl> Control<S> {
                     .map(|out| out.sink.cursor()),
                 _ => None,
             };
-            self.log(
-                json!({"type":"scheduler", "at_ms":self.at_ms, "event":event,
-                "submitted_source_frames":cursor}),
-            );
+            self.log(LiveEvent::Scheduler {
+                at_ms: self.at_ms,
+                event,
+                submitted_source_frames: cursor,
+            });
             match event {
                 Event::Invalidated(id) => {
                     if let Some(output) = &self.output
@@ -227,38 +226,29 @@ impl<S: SinkControl> Control<S> {
         });
     }
 
-    pub fn token(&mut self, id: RequestId) -> Result<()> {
+    pub fn token(&mut self, id: RequestId, text: &str) -> Result<()> {
         self.session.accept_token(id)?;
+        self.log(LiveEvent::Delta { request: id, text });
         Ok(())
     }
 
     pub fn generated(&mut self, word: &GeneratedWord) -> std::result::Result<(), SpeechError> {
         let output = self.output.as_mut().ok_or(SpeechError::Stale)?;
         let updates = output.words.generated(word)?;
-        let mut event = json!({
-            "type":"generated_word", "at_ms":self.at_ms, "request":word.request,
-            "segment":word.segment, "index":word.index, "start_s":word.start_s, "end_s":word.end_s,
+        self.log(LiveEvent::Generated {
+            at_ms: self.at_ms,
+            word,
         });
-        if self.show_text {
-            event["text"] = Value::String(word.text.clone());
-        }
-        self.log(event);
         self.deliveries(updates);
         Ok(())
     }
 
     fn deliveries(&mut self, updates: Vec<WordDelivery>) {
         for word in updates {
-            let kind = if word.rendered_end_frame.is_some() {
-                "rendered_word"
-            } else {
-                "unconfirmed_word"
-            };
-            self.log(json!({
-                "type":kind, "at_ms":self.at_ms, "request":word.request,
-                "segment":word.segment, "index":word.index,
-                "estimated_end_frame_24k":word.rendered_end_frame,
-            }));
+            self.log(LiveEvent::Delivery {
+                at_ms: self.at_ms,
+                word,
+            });
         }
     }
 
@@ -275,6 +265,14 @@ impl<S: SinkControl> Control<S> {
             .ok_or(SpeechError::Stale)?;
         let receipt = self.session.queue_pcm(id, segment, frames)?;
         output.pending.push_back(receipt);
+        if receipt.first_frame == 0
+            && let Some(start) = self.committed.take()
+        {
+            self.log(LiveEvent::FirstPcm {
+                request: id,
+                elapsed: start.elapsed(),
+            });
+        }
         Ok(())
     }
 

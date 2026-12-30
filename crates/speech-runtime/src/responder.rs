@@ -32,6 +32,24 @@ pub trait Responder {
     ) -> Result<(), ResponseError>;
 }
 
+/// Repeat only this turn's committed text. The voice and pronunciation rules
+/// are applied later, by the local synthesis worker.
+pub struct EchoResponder;
+
+impl Responder for EchoResponder {
+    fn stream(
+        &mut self,
+        ticket: &Ticket,
+        input: &str,
+        emit: &mut Emit<'_>,
+    ) -> Result<(), ResponseError> {
+        if ticket.is_cancelled() {
+            return Err(ResponseError::Cancelled);
+        }
+        emit(input)
+    }
+}
+
 /// Deterministic local reply for replay and offline integration tests.
 pub struct MockResponder(pub String);
 

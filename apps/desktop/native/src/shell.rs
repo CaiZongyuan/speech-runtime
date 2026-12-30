@@ -31,7 +31,9 @@ fn index() -> &'static [u8] {
 fn resource(url: &str) -> Option<(&'static str, &'static [u8])> {
     let path = url.strip_prefix(ORIGIN)?.split(['?', '#']).next()?;
     match path {
-        "" | "index.html" | "developer/events" | "settings" => Some(("text/html", index())),
+        "" | "index.html" | "realtime" | "developer/events" | "settings" => {
+            Some(("text/html", index()))
+        }
         "app.js" => Some(("text/javascript", include_bytes!("../../dist/app.js"))),
         "index.css" => Some(("text/css", include_bytes!("../../dist/index.css"))),
         "licenses.txt" => Some((
@@ -90,6 +92,7 @@ pub fn Desktop() -> impl IntoElement {
         }
     });
     let mut attributes = WindowAttributes::default();
+    attributes.title = Some("Speech Runtime".into());
     attributes.close_on_press = Some(false);
     window()
         .id("main")
@@ -107,7 +110,7 @@ pub fn Desktop() -> impl IntoElement {
                 }
             };
             let reload = disconnect.clone();
-            web_view(ORIGIN)
+            web_view(format!("{ORIGIN}realtime"))
                 .flex_1()
                 .element_ref(&web)
                 .url_scheme("app-assets", serve)
@@ -146,7 +149,12 @@ mod tests {
             html.contains("speech-push-to-talk"),
             cfg!(feature = "push-to-talk")
         );
-        for route in ["developer/events?from=reload#event", "settings"] {
+        for route in [
+            "realtime",
+            "realtime?from=reload",
+            "developer/events?from=reload#event",
+            "settings",
+        ] {
             assert_eq!(resource(&format!("{ORIGIN}{route}")).unwrap().1, home);
         }
         for file in ["app.js", "index.css"] {

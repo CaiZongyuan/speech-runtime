@@ -10,6 +10,7 @@ publish.workspace = true
 async-events = ["speech-asr/async-events"]
 tinyasr = ["speech-asr/tinyasr"]
 apm = ["native", "speech-audio/apm"]
+live = ["apm", "dep:thiserror"]
 neutts = ["speech-tts/neutts"]
 http-responder = ["dep:ureq", "dep:serde_json"]
 native = ["dep:speech-audio"]
@@ -24,6 +25,7 @@ speech-models.workspace = true
 serde = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+thiserror = { version = "=2.0.27", optional = true }
 ureq = { version = "=3.1.4", optional = true, default-features = false, features = ["rustls", "json"] }
 serde_json = { workspace = true, optional = true }
 speech-audio = { path = "../speech-audio", features = ["native"], optional = true }

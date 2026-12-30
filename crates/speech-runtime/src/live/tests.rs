@@ -1,14 +1,13 @@
 use super::*;
-use crate::{Cli, Command};
-use clap::Parser;
-use control::SinkControl;
-use serde_json::Value;
-use speech_runtime::{
+use crate::{
     SegmentId, SpeechError,
     asr::Word,
+    dictation::Dictionary,
+    responder::{EchoResponder, MockResponder},
     tts::{GeneratedWord, PcmChunk, TtsEngine, TtsError, TtsEvent, TtsRequest},
     turn::{Action, Evidence},
 };
+use control::SinkControl;
 use std::cell::Cell;
 
 #[derive(Default)]
@@ -37,10 +36,38 @@ impl SinkControl for &Sink {
     }
 }
 
-fn first_reply<S: SinkControl>() -> (Control<S>, Job, Receiver<Job>, Receiver<Value>) {
+#[derive(Debug, PartialEq)]
+enum Seen {
+    Action(Action, Option<u64>),
+    Scheduler(Event, Option<u64>),
+    Word(WordDelivery),
+    FirstPcm(RequestId),
+    Delta(String),
+}
+
+fn first_reply<S: SinkControl>() -> (Control<'static, S>, Job, Receiver<Job>, Receiver<Seen>) {
     let (jobs, requests) = sync_channel(1);
     let (trace, events) = sync_channel(64);
-    let mut state = Control::new(jobs, trace).unwrap();
+    let mut state = Control::new(jobs, move |event| {
+        let seen = match event {
+            LiveEvent::Decision {
+                action,
+                submitted_source_frames,
+                ..
+            } if action != Action::Wait => Seen::Action(action, submitted_source_frames),
+            LiveEvent::Scheduler {
+                event,
+                submitted_source_frames,
+                ..
+            } => Seen::Scheduler(event, submitted_source_frames),
+            LiveEvent::Delivery { word, .. } => Seen::Word(word),
+            LiveEvent::FirstPcm { request, .. } => Seen::FirstPcm(request),
+            LiveEvent::Delta { text, .. } => Seen::Delta(text.to_owned()),
+            _ => return Ok(()),
+        };
+        trace.try_send(seen).map_err(|_| SpeechError::Backpressure)
+    })
+    .unwrap();
     state
         .observe(0, true, Evidence::Words, false, "first")
         .unwrap();
@@ -99,7 +126,7 @@ fn live_backchannel_and_barge_in_with_delayed_engine_release() {
             38 => {
                 assert!(sink.cancelled.get());
                 assert!(first.ticket.is_cancelled());
-                assert!(state.token(id).is_err());
+                assert!(state.token(id, "stale").is_err());
                 assert_eq!(
                     state.reserve(id, SegmentId(3), 240),
                     Err(SpeechError::Stale)
@@ -124,37 +151,27 @@ fn live_backchannel_and_barge_in_with_delayed_engine_release() {
     assert!(!first.ticket.is_released());
     assert!(jobs.try_recv().is_err());
     let trace: Vec<_> = events.try_iter().collect();
-    assert!(
-        trace
-            .iter()
-            .all(|event| !event.to_string().contains("private"))
-    );
     let words: Vec<_> = trace
         .iter()
-        .filter(|event| event["type"] == "rendered_word")
-        .map(|event| event["estimated_end_frame_24k"].as_u64().unwrap())
+        .filter_map(|event| match event {
+            Seen::Word(word) => Some((word.segment.0, word.index, word.rendered_end_frame)),
+            _ => None,
+        })
         .collect();
-    assert_eq!(words, [72, 300]);
-    let unconfirmed: Vec<_> = trace
-        .iter()
-        .filter(|event| event["type"] == "unconfirmed_word")
-        .collect();
-    assert_eq!(unconfirmed.len(), 1);
-    assert_eq!(unconfirmed[0]["segment"], 2);
-    assert_eq!(unconfirmed[0]["index"], 1);
+    assert_eq!(words, [(1, 0, Some(72)), (2, 0, Some(300)), (2, 1, None)]);
+    assert!(trace.contains(&Seen::Action(Action::Backchannel, Some(72))));
     assert_eq!(
         trace
             .iter()
-            .filter(|e| e["event"]["kind"] == "cancelled")
-            .map(|e| e["submitted_source_frames"].as_u64().unwrap())
-            .collect::<Vec<_>>(),
-        [300]
+            .filter(|e| **e == Seen::Scheduler(Event::Cancelled(id), Some(300)))
+            .count(),
+        1
     );
-    let resumed = trace
-        .iter()
-        .find(|e| e["action"]["kind"] == "backchannel")
-        .unwrap();
-    assert_eq!(resumed["submitted_source_frames"], 72);
+    assert_eq!(
+        trace.iter().filter(|e| **e == Seen::FirstPcm(id)).count(),
+        1
+    );
+    assert!(!trace.contains(&Seen::Delta("stale".into())));
     state.release(id).unwrap();
     state.close_output(true).unwrap();
     let next = jobs.try_recv().unwrap();
@@ -185,8 +202,15 @@ fn stop_while_paused_reports_an_unconfirmed_output_fault_after_release() {
     state.close_output(false).unwrap();
     assert!(state.idle());
     let trace: Vec<_> = events.try_iter().collect();
-    assert!(trace.iter().any(|e| e["event"]["kind"] == "output_fault"));
-    assert!(!trace.iter().any(|e| e["event"]["kind"] == "cancelled"));
+    assert!(trace.contains(&Seen::Scheduler(
+        Event::OutputFault(job.ticket.id()),
+        Some(0)
+    )));
+    assert!(
+        !trace
+            .iter()
+            .any(|e| matches!(e, Seen::Scheduler(Event::Cancelled(_), _)))
+    );
 }
 
 #[test]
@@ -246,38 +270,52 @@ impl TtsEngine for FakeVoice {
     }
 }
 
+fn config(dictionary: &Dictionary) -> Config<'_> {
+    Config {
+        duration: Duration::from_secs(3600),
+        device: None,
+        output_device: None,
+        minimum_rms: 0.015,
+        mic_delay_ms: None,
+        reply: ReplyConfig {
+            language: "zh",
+            seed: 42,
+            dictionary,
+            project: Some("sdk"),
+        },
+    }
+}
+
 #[test]
-fn cli_requires_mic_and_streams_a_segmented_mock_without_devices() {
-    assert!(Cli::try_parse_from(["speech", "talk", "--seconds", "1"]).is_err());
-    let cli = Cli::try_parse_from([
-        "speech",
-        "talk",
-        "--mic",
-        "--show-text",
-        "--reply",
-        "好。继续",
-    ])
-    .unwrap();
-    let Command::Talk(args) = cli.command else {
-        panic!()
-    };
+fn streams_a_segmented_mock_without_devices() {
+    let dictionary = Dictionary::default();
     let (state, job, _jobs, _events) = first_reply();
     let control = Mutex::new(state);
     let mut segments = Vec::new();
     let mut words = Vec::new();
-    reply::stream(&job, &mut *args.responder().unwrap(), &control, |deltas| {
-        reply::synthesize(&args.voice, &mut FakeVoice, &job.ticket, deltas, |event| {
-            match event {
-                TtsEvent::Word(word) => words.push(word.text),
-                TtsEvent::Pcm(chunk) => segments.push(chunk.segment),
-            }
-            Ok(())
-        })
-    })
+    reply::stream(
+        &job,
+        &mut MockResponder("好。继续".into()),
+        &control,
+        |deltas| {
+            reply::synthesize(
+                &config(&dictionary).reply,
+                &mut FakeVoice,
+                &job.ticket,
+                deltas,
+                |event| {
+                    match event {
+                        TtsEvent::Word(word) => words.push(word.text),
+                        TtsEvent::Pcm(chunk) => segments.push(chunk.segment),
+                    }
+                    Ok(())
+                },
+            )
+        },
+    )
     .unwrap();
     assert_eq!(segments, [SegmentId(1), SegmentId(2)]);
     assert_eq!(words, ["好。", "继续"]);
-    assert!(args.show_text);
     control.lock().unwrap().release(job.ticket.id()).unwrap();
     assert!(control.lock().unwrap().idle());
 }
@@ -305,16 +343,26 @@ fn synthesis_failure_stops_and_joins_a_backpressured_reader() {
 
 #[test]
 fn ten_ms_post_echo_input_reports_the_first_unaccepted_asr_frame() {
-    let cli = Cli::try_parse_from(["speech", "talk", "--mic"]).unwrap();
-    let Command::Talk(mut args) = cli.command else {
-        panic!()
-    };
+    let dictionary = Dictionary::default();
+    let args = config(&dictionary);
     let (audio, input) = sync_channel(1);
     let (_reference, references) = sync_channel(1);
     let (asr, recognition) = sync_channel(1);
     let (jobs, _requests) = sync_channel(1);
     let (trace, events) = sync_channel(8);
-    let control = Mutex::new(Control::new(jobs, trace).unwrap());
+    let control = Mutex::new(
+        Control::new(jobs, move |event| {
+            if let LiveEvent::Recognition {
+                update: AsrEventKind::Partial { open, .. },
+                ..
+            } = event
+            {
+                trace.try_send(open[0].text.clone()).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap(),
+    );
     let mut capture = Capture {
         echo: EchoCanceller::new().unwrap(),
         reference: None,
@@ -339,16 +387,13 @@ fn ten_ms_post_echo_input_reports_the_first_unaccepted_asr_frame() {
     capture
         .tick(&args, &control, &[0.; 160], Instant::now())
         .unwrap();
-    assert!(events.try_recv().is_err());
-    args.show_text = true;
+    assert_eq!(events.try_recv().unwrap(), "example");
     asr.send(update()).unwrap();
     let error = capture
         .tick(&args, &control, &[0.; 160], Instant::now())
         .unwrap_err();
     assert!(error.to_string().contains("frame 160"));
-    let event = events.try_recv().unwrap();
-    assert_eq!(event["type"], "recognition");
-    assert_eq!(event["update"]["open"][0]["text"], "example");
+    assert_eq!(events.try_recv().unwrap(), "example");
     assert_eq!(input.try_recv().unwrap(), [0.; 160]);
     assert!(control.lock().unwrap().idle());
 }
@@ -356,8 +401,7 @@ fn ten_ms_post_echo_input_reports_the_first_unaccepted_asr_frame() {
 #[test]
 fn withdrawn_provisional_text_never_dispatches_a_reply() {
     let (jobs, requests) = sync_channel(1);
-    let (trace, _events) = sync_channel(16);
-    let mut state = Control::<&Sink>::new(jobs, trace).unwrap();
+    let mut state = Control::<&Sink>::new(jobs, |_| Ok(())).unwrap();
     state
         .observe(0, true, Evidence::Words, false, "draft")
         .unwrap();
@@ -396,4 +440,63 @@ fn withdrawn_words_cannot_confirm_an_interruption() {
         Action::Wait
     );
     assert!(!job.ticket.is_cancelled());
+}
+
+#[test]
+fn echo_preserves_the_utterance_and_applies_scoped_pronunciation_only_to_speech() {
+    let dictionary = Dictionary::from_json(
+        r#"{"entries":[{"preferred":"first","pronunciation":"one","project":"sdk"}]}"#,
+    )
+    .unwrap();
+    let (state, job, _jobs, events) = first_reply();
+    let control = Mutex::new(state);
+    let mut spoken = String::new();
+    reply::stream(&job, &mut EchoResponder, &control, |deltas| {
+        reply::synthesize(
+            &config(&dictionary).reply,
+            &mut FakeVoice,
+            &job.ticket,
+            deltas,
+            |event| {
+                if let TtsEvent::Word(word) = event {
+                    spoken.push_str(&word.text);
+                }
+                Ok(())
+            },
+        )
+    })
+    .unwrap();
+    assert_eq!(spoken, "one");
+    assert!(events.try_iter().any(|e| e == Seen::Delta("first".into())));
+    control.lock().unwrap().release(job.ticket.id()).unwrap();
+}
+
+#[test]
+fn cancellation_during_setup_joins_workers_before_opening_devices() {
+    use crate::{
+        SessionId,
+        asr::{AsrDecoder, Language},
+    };
+    struct Silent;
+    impl AsrDecoder for Silent {
+        fn push(&mut self, _: &[f32]) -> std::result::Result<Vec<AsrEventKind>, AsrError> {
+            unreachable!()
+        }
+        fn finish(&mut self) -> std::result::Result<Vec<AsrEventKind>, AsrError> {
+            unreachable!()
+        }
+    }
+    let stop = AtomicBool::new(false);
+    let result = run(
+        config(&Dictionary::default()),
+        || Ok(AsrSession::new(SessionId(1), Language::En, Silent, || 0)),
+        || {
+            stop.store(true, Ordering::Release);
+            Ok(FakeVoice)
+        },
+        Box::new(EchoResponder),
+        || stop.load(Ordering::Acquire),
+        |_| Ok(()),
+    );
+    assert!(matches!(result, Err(Error::Audio(AudioError::Cancelled))));
 }
