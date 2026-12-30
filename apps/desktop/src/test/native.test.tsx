@@ -40,6 +40,73 @@ async function setup(poll: (id: number, job: number) => void) {
 
 const empty = { listening: false, done: false, jsonl: "", levels: [] }
 
+const providerCatalog = {
+  warnings: [],
+  providers: ["claude", "codex", "pi"].map(source => ({
+    id: source + ":shared", source, name: "Gateway", preferred: true, origin: "http://localhost:8100",
+    api: source === "claude" ? "messages" : source === "codex" ? "responses" : "chat",
+    problem: null, default_model: "small",
+    models: [
+      { id: "small", label: "Fast voice", api: "chat" },
+      { id: "large", label: "Accurate", api: "responses" },
+    ],
+  })),
+}
+
+test("installed model settings keep sources separate and send only the selected provider and model", async () => {
+  let inventory = true
+  const { user, actions } = await setup((id, job) => {
+    respond(id, inventory ? { ...empty, job, done: true, catalog: providerCatalog } : { ...empty, job, done: true, stopped: true })
+    inventory = false
+  })
+  await user.click(screen.getByRole("link", { name: "Model settings" }))
+  await user.click(await screen.findByRole("button", { name: "Codex · Gateway" }))
+  expect(actions[0]).toEqual({ type: "providers" })
+  expect(button("Claude Code · Gateway").getAttribute("aria-pressed")).toBe("false")
+  expect(button("Codex · Gateway").getAttribute("aria-pressed")).toBe("true")
+  const controls = agent.snapshot().filter(entry => !entry.offPage && entry.component !== "more" && entry.component !== "closed")
+  for (const entry of controls) expect(entry.label, entry.component).toBeTruthy()
+  expect(controls.map(entry => entry.label)).toEqual(expect.arrayContaining(["Refresh providers", "Model", "Use in Realtime"]))
+  const chooser = screen.getByRole<HTMLInputElement>("combobox", { name: "Model" })
+  expect(chooser.value).toBe("small")
+  await user.clear(chooser)
+  await user.type(chooser, "Accur")
+  await user.click(await screen.findByRole("option", { name: /large/ }))
+  await screen.findByText("OpenAI Responses")
+  await user.click(button("Use in Realtime"))
+  await screen.findByRole("heading", { name: "Realtime" })
+  expect(actions.some(a => a.type === "realtime")).toBe(false)
+  expect(screen.getByRole<HTMLInputElement>("combobox", { name: "Model" }).value).toBe("large")
+  await user.click(button("Start conversation"))
+  await waitFor(() => expect(actions.find(a => a.type === "realtime")).toMatchObject({
+    responder: "provider", provider: "codex:shared", model: "large", endpoint: "", reply: "",
+  }))
+  expect(JSON.stringify(localStorage)).not.toMatch(/8100|Accurate|Gateway/)
+  expect(JSON.stringify(localStorage)).toContain("codex:shared")
+})
+
+test("provider refresh drops removed models and unavailable credentials prevent starting", async () => {
+  let catalog: object = providerCatalog
+  const { user, actions } = await setup((id, job) => respond(id, { ...empty, job, done: true, catalog }))
+  await user.click(screen.getByRole("link", { name: "Realtime" }))
+  await user.click(await screen.findByRole("combobox", { name: "Response mode" }))
+  await user.click(await screen.findByRole("option", { name: "Configured provider" }))
+  await screen.findByRole("combobox", { name: "Provider" })
+  expect(button("Start conversation").disabled).toBe(false)
+  await user.click(screen.getAllByRole("link", { name: "Model settings" })[0])
+  await screen.findByRole("heading", { name: "Model settings" })
+  const previous = providerCatalog.providers[0]
+  catalog = { warnings: [], providers: [{ ...previous, models: previous.models.slice(1), default_model: "large" }] }
+  await user.click(button("Refresh providers"))
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>("combobox", { name: "Model" }).value).toBe(""))
+  expect(button("Use in Realtime").disabled).toBe(true)
+  catalog = { providers: [{ ...previous, problem: "credentials" }], warnings: [] }
+  await user.click(button("Refresh providers"))
+  await screen.findByText(/API key is missing/)
+  expect(button("Use in Realtime").disabled).toBe(true)
+  expect(actions.some(a => a.type === "realtime")).toBe(false)
+})
+
 const conversation = {
   phase: "speaking", elapsed_ms: 65010, turns: 2, interruptions: 1, first_pcm_ms: 75,
   input_levels: [0.35, 0.4], output_levels: [0.5],

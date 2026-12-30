@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod providers;
 mod realtime;
 mod recognition;
 #[cfg(all(windows, feature = "push-to-talk"))]
@@ -52,6 +53,7 @@ impl Terms {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Action {
     Devices {},
+    Providers {},
     Realtime(realtime::Options),
     #[cfg(all(windows, feature = "push-to-talk"))]
     Shortcut {
@@ -91,6 +93,7 @@ pub(super) enum Action {
 pub struct Host {
     active: Option<Job>,
     devices: Vec<DeviceInfo>,
+    providers: providers::Catalog,
 }
 
 struct Job {
@@ -101,6 +104,7 @@ struct Job {
 
 enum Output {
     Devices(Vec<DeviceInfo>),
+    Providers(providers::Catalog),
     #[cfg(all(windows, feature = "push-to-talk"))]
     Draft(String),
     Finished,
@@ -191,6 +195,9 @@ impl Host {
 
     fn dispatch(&mut self, id: u32, action: Action) -> Result<Value> {
         match action {
+            Action::Providers {} => self.start(id, |_| {
+                Ok(Output::Providers(providers::Catalog::discover()))
+            }),
             Action::Realtime(options) => options.start(self, id),
             #[cfg(all(windows, feature = "push-to-talk"))]
             Action::Shortcut {
@@ -335,6 +342,10 @@ impl Host {
         if finished {
             let job = self.active.take().unwrap();
             match job.worker.join().unwrap_or(Err("worker")) {
+                Ok(Output::Providers(catalog)) => {
+                    result["catalog"] = json!(catalog);
+                    self.providers = catalog;
+                }
                 Ok(Output::Devices(devices)) => {
                     result["devices"] = devices
                         .iter()

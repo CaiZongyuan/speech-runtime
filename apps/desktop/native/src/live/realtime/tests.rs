@@ -21,7 +21,7 @@ fn responder(value: Value) -> Box<dyn Responder + Send> {
     let crate::live::Action::Realtime(options) = serde_json::from_value(value).unwrap() else {
         panic!()
     };
-    options.responder().unwrap()
+    options.responder(&Default::default()).unwrap()
 }
 
 #[test]

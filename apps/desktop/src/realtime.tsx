@@ -4,7 +4,7 @@ import { Input } from "@ui-sdk/react/input"
 import { Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@ui-sdk/react/select"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs"
 import {
-  AudioLines, ChevronDown, Clock3, Cloud, MessageSquareText, Mic, Repeat2, SlidersHorizontal,
+  AudioLines, Boxes, ChevronDown, Clock3, Cloud, MessageSquareText, Mic, Repeat2, SlidersHorizontal,
   Square, TextQuote, Trash2, Volume2,
 } from "lucide-react"
 import { Button } from "./components/ui/button"
@@ -12,6 +12,7 @@ import { Textarea } from "./components/ui/textarea"
 import type { RealtimeSnapshot } from "./native"
 import { Device, RecognitionLanguage, RefreshDevices, SpeechLanguage, type SpeechProps } from "./speech-controls"
 import { VoiceOrb } from "./voice-orb"
+import { ProviderPicker } from "./model-settings"
 
 function validEndpoint(value: string) {
   try {
@@ -26,9 +27,10 @@ function validEndpoint(value: string) {
 function ReplySettings({ native, t, disabled }: Pick<SpeechProps, "native" | "t"> & { disabled: boolean }) {
   const { options, setOptions } = native
   const { responder, endpoint, model, reply } = options
-  const modes = ["echo", "fixed", "http"] as const
-  const ModeIcon = { echo: Repeat2, fixed: TextQuote, http: Cloud }[responder]
-  const items = modes.map(value => ({ value, label: t.live[value] }))
+  const modes = ["echo", "fixed", "provider", "http"] as const
+  const ModeIcon = { echo: Repeat2, fixed: TextQuote, http: Cloud, provider: Boxes }[responder]
+  const items = modes.map(value => ({ value, label: value === "provider" ? t.models.mode : t.live[value] }))
+  const hint = { echo: t.live.echoHint, fixed: t.live.fixedHint, http: t.live.httpHint, provider: t.models.send }[responder]
   return (
     <section className="reply-settings">
       <Select items={items} value={responder} disabled={disabled}
@@ -43,7 +45,8 @@ function ReplySettings({ native, t, disabled }: Pick<SpeechProps, "native" | "t"
           {items.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
         </SelectContent>
       </Select>
-      <p>{t.live[responder === "echo" ? "echoHint" : responder === "fixed" ? "fixedHint" : "httpHint"]}</p>
+      <p>{hint}</p>
+      {responder === "provider" && <ProviderPicker native={native} t={t} />}
       {responder === "fixed" && (
         <Field>
           <FieldLabel>{t.live.reply}</FieldLabel>
@@ -159,9 +162,12 @@ export function Realtime(props: SpeechProps) {
   const label = operation?.stopping && active ? t.stopping : stageLabel(t, active, conversation)
   const latest = active ? conversation?.messages.at(-1)?.text : undefined
   const caption = latest && latest.length > 86 ? "…" + Array.from(latest).slice(-82).join("") : latest
-  const blocked = options.responder === "http"
-    ? !validEndpoint(options.endpoint) || !options.model.trim()
-    : options.responder === "fixed" && !options.reply.trim()
+  const blocked = {
+    echo: false,
+    fixed: !options.reply.trim(),
+    http: !validEndpoint(options.endpoint) || !options.model.trim(),
+    provider: !native.selected.ready,
+  }[options.responder]
   const startLabel = conversation ? t.live.again : t.live.start
 
   function start() {
@@ -181,6 +187,11 @@ export function Realtime(props: SpeechProps) {
       <div className="line room-title">
         <h1>{t.live.title}</h1>
         {options.responder === "http" && <span className="network-mode"><Cloud />{t.live.http}</span>}
+        {options.responder === "provider" && native.selected.ready && (
+          <span className="network-mode" title={native.selected.provider?.origin}>
+            <Boxes /><span className="truncate">{native.selection.model}</span>
+          </span>
+        )}
         <div className="timer" aria-label={t.live.time}><Clock3 />{duration(conversation?.elapsed_ms ?? 0)}</div>
       </div>
       <div className="voice-stage">
@@ -195,7 +206,7 @@ export function Realtime(props: SpeechProps) {
           </Button>
         ) : (
           <Button className="call-button" onClick={start} disabled={!!operation || blocked || !window.nsh}
-            data-agent-confirm={options.responder === "http" ? t.live.httpHint : startLabel}>
+            data-agent-confirm={options.responder === "provider" ? t.models.send : options.responder === "http" ? t.live.httpHint : startLabel}>
             <Mic />{startLabel}
           </Button>
         )}

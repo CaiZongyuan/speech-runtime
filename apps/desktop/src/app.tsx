@@ -22,6 +22,7 @@ import {
   Activity,
   ArrowUpRight,
   AudioLines,
+  Boxes,
   Braces,
   Check,
   ChevronLeft,
@@ -50,6 +51,7 @@ import { intervals, labels, languages, preferenceKey, preferences, type Pace } f
 import { initial, observation, sessionReducer } from "./session"
 import { useNative } from "./native"
 import { Realtime } from "./realtime"
+import { ModelSettings } from "./model-settings"
 import { DictionarySettings, ShortcutSettings, ShortcutStatus, SpeechControls, Stop } from "./speech-controls"
 import {
   eventName,
@@ -92,7 +94,8 @@ function App() {
   const { t, session, native } = studio
   const path = useRouterState({ select: (state) => state.location.pathname })
   const live = path === "/realtime"
-  const showStop = native.operation && native.operation.type !== "devices" && !(live && native.operation.type === "realtime")
+  const standalone = path === "/settings" || path === "/models"
+  const showStop = native.operation && !["devices", "providers"].includes(native.operation.type) && !(live && native.operation.type === "realtime")
   return (
     <Studio.Provider value={studio}>
       <div className="studio">
@@ -108,6 +111,9 @@ function App() {
             </Link>
             <Link to="/" activeOptions={{ exact: true }} aria-label={t.dictation} title={t.dictation}>
               <FileText /><span>{t.dictation}</span>
+            </Link>
+            <Link to="/models" aria-label={t.models.title} title={t.models.title}>
+              <Boxes /><span>{t.models.title}</span>
             </Link>
             <Link to="/developer/events" aria-label={t.events} title={t.events}>
               <Activity /><span>{t.events}</span>
@@ -129,14 +135,19 @@ function App() {
               <Stop native={native} t={t} />
             </div>
           )}
-          <main className={path === "/settings" ? "preferences" : live ? "workspace realtime" : "workspace"}>
+          <main className={standalone ? "preferences" : live ? "workspace realtime" : "workspace"}>
             <Outlet />
-            {!live && path !== "/settings" && <Source />}
+            {!live && !standalone && <Source />}
           </main>
         </div>
       </div>
     </Studio.Provider>
   )
+}
+
+function Models() {
+  const { native, t } = useStudio()
+  return <ModelSettings native={native} t={t} />
 }
 
 function Conversation() {
@@ -397,7 +408,7 @@ function Transport() {
   if (operation?.type === "shortcut") {
     return <footer><ShortcutStatus native={native} t={t} /></footer>
   }
-  if (operation && operation.type !== "devices") {
+  if (operation && operation.type !== "devices" && operation.type !== "providers") {
     const capture = operation.type === "capture"
     const ready = capture ? operation.listening : !!submitted
     return (
@@ -688,6 +699,7 @@ function Events() {
 const root = createRootRoute({ component: App })
 const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: "/realtime", component: Conversation }),
+  createRoute({ getParentRoute: () => root, path: "/models", component: Models }),
   createRoute({ getParentRoute: () => root, path: "/", component: Dictation }),
   createRoute({ getParentRoute: () => root, path: "/developer/events", component: Events }),
   createRoute({ getParentRoute: () => root, path: "/settings", component: Preferences }),

@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type Dispatch } from "react"
 import { z } from "zod"
 import type { Locale } from "./i18n"
 import type { Action } from "./session"
+import { catalogSchema, modelInfo, reconcile, rememberSelection, savedSelection, type Catalog } from "./providers"
 import { parseTrace, requestId, sendRequest, type Observation } from "./trace"
 
 const fault = z.enum([
   "asr_model", "tts_model", "device", "dictionary", "text", "language", "busy", "overrun",
   "trace_limit", "pressure", "asr", "tts", "worker", "stale", "bridge", "shortcut",
-  "responder", "realtime",
+  "responder", "realtime", "provider",
 ])
 type Fault = z.infer<typeof fault>
 export const shortcutKeys = ["F6", "F7", "F8", "F9"] as const
@@ -30,7 +31,7 @@ const realtime = z.object({
   })).max(24),
 })
 export type RealtimeSnapshot = z.infer<typeof realtime>
-export type ReplyMode = "echo" | "fixed" | "http"
+export type ReplyMode = "echo" | "fixed" | "http" | "provider"
 const update = z.object({
   job: z.int(),
   done: z.boolean(),
@@ -38,6 +39,7 @@ const update = z.object({
   jsonl: z.string().max(256 * 1024),
   levels: peaks,
   realtime: realtime.optional(),
+  catalog: catalogSchema.optional(),
   submitted: z.int().nonnegative().optional(),
   stopped: z.boolean().optional(),
   devices: z.array(device).max(256).optional(),
@@ -47,7 +49,7 @@ const update = z.object({
 })
 const ack = z.object({ job: z.int() })
 const response = z.union([z.object({ error: fault }), z.object({ result: z.unknown() })])
-type Task = "capture" | "speak" | "devices" | "shortcut" | "realtime"
+type Task = "capture" | "speak" | "devices" | "shortcut" | "realtime" | "providers"
 type Operation = { job: number; type: Task; stopping: boolean; listening: boolean; shortcut?: z.infer<typeof shortcutStatus> }
 type Options = {
   key: typeof shortcutKeys[number]
@@ -92,6 +94,10 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
   const [stopped, setStopped] = useState(false)
   const [shortcutDraft, setShortcutDraft] = useState<string>()
   const [conversation, setConversation] = useState<RealtimeSnapshot>()
+  const [catalog, setCatalog] = useState<Catalog>()
+  const [selection, setSelection] = useState(savedSelection)
+  const [saved, setSaved] = useState(true)
+  const selected = modelInfo(catalog, selection)
   const active = useRef<number | null>(null)
 
   useEffect(() => {
@@ -132,17 +138,20 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
   async function run(type: Task, text?: string) {
     if (active.current !== null) return
     if (type === "shortcut" && (shortcutDraft || !shortcutAvailable)) return
+    if (type === "realtime" && options.responder === "provider" && !selected.ready) return
     const job = requestId()
     active.current = job
     setOperation({ type, job, stopping: false, listening: false })
     setError(undefined)
-    setLevels([])
-    setSubmitted(undefined)
-    setStopped(false)
+    if (type !== "providers") {
+      setLevels([])
+      setSubmitted(undefined)
+      setStopped(false)
+    }
     if (type === "devices") {
       setDevices([])
       setOptions((current) => ({ ...current, input: null, output: null }))
-    } else {
+    } else if (type !== "providers") {
       dispatch({ type: "pause" })
     }
     let previous: Observation | undefined
@@ -163,11 +172,15 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
           reply: options.responder === "fixed" ? options.reply.trim() : "",
           endpoint: options.responder === "http" ? options.endpoint.trim() : "",
           model: options.responder === "http" ? options.model.trim() : "",
+          ...(options.responder === "provider" && { provider: selection.provider, model: selection.model.trim() }),
         }
       }
       if (ack.parse(await call(action, job)).job !== job) throw "bridge"
       if (active.current !== job) return
-      if (type === "realtime") setConversation(undefined)
+      if (type === "realtime") {
+        setConversation(undefined)
+        if (options.responder === "provider") setSaved(rememberSelection(selection))
+      }
       while (active.current === job) {
         const batch = update.parse(await call({ type: "poll", job }))
         if (active.current !== job) return
@@ -202,6 +215,11 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
           else if (type === "devices") {
             if (!batch.devices) throw "bridge"
             setDevices(batch.devices)
+          } else if (type === "providers") {
+            const next = batch.catalog
+            if (!next) throw "provider"
+            setCatalog(next)
+            setSelection(previous => reconcile(next, previous))
           } else if (type === "capture" && (!previous || !("type" in previous) || previous.type !== "final")) {
             throw "bridge"
           }
@@ -239,7 +257,15 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
 
   return {
     options, setOptions, devices, operation, levels, submitted, stopped, run, stop, clean,
-    error: error?.task === "realtime" ? undefined : error?.reason,
+    catalog, selection, selected, setSelection, saved,
+    useProvider() {
+      if (!selected.ready || active.current !== null) return
+      setSaved(rememberSelection(selection))
+      setOptions(current => ({ ...current, responder: "provider" }))
+      setError(undefined)
+    },
+    providerError: error?.task === "providers" ? error.reason : undefined,
+    error: error?.task === "realtime" || error?.task === "providers" ? undefined : error?.reason,
     liveError: error?.task === "realtime" || error?.task === "devices" ? error.reason : undefined,
     conversation, clearConversation: () => setConversation(undefined),
     shortcutAvailable, shortcutDraft, clearShortcutDraft: () => setShortcutDraft(undefined),

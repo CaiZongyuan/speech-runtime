@@ -20,6 +20,7 @@ enum Mode {
     Echo,
     Fixed,
     Http,
+    Provider,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +39,8 @@ pub(crate) struct Options {
     endpoint: String,
     #[serde(default)]
     model: String,
+    #[serde(default)]
+    provider: String,
 }
 
 // Compare the exact operator-configured destination before even reading a key.
@@ -49,9 +52,15 @@ fn api_key(endpoint: &str, read: impl Fn(&str) -> Option<String>) -> Option<Stri
 }
 
 impl Options {
-    fn responder(&self) -> Result<Box<dyn Responder + Send>> {
+    fn responder(&self, catalog: &super::providers::Catalog) -> Result<Box<dyn Responder + Send>> {
         match self.responder {
             Mode::Echo => Ok(Box::new(EchoResponder)),
+            Mode::Provider => {
+                if !self.endpoint.is_empty() || !self.reply.is_empty() {
+                    return Err("provider");
+                }
+                Ok(Box::new(catalog.responder(&self.provider, &self.model)?))
+            }
             Mode::Fixed => {
                 if self.reply.trim().is_empty()
                     || self.reply.len() > MAX_TEXT_BYTES
@@ -87,7 +96,7 @@ impl Options {
         }
         let device = host.device(self.device, true)?;
         let output = host.device(self.output_device, false)?;
-        let responder = self.responder()?;
+        let responder = self.responder(&host.providers)?;
         let speech_language = self.speech_language;
         host.start(id, move |control| {
             {

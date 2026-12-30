@@ -12,7 +12,7 @@ type Props = { native: ReturnType<typeof useNative>; t: Labels }
 
 export function Stop({ native, t }: Props) {
   const { operation } = native
-  if (!operation || operation.type === "devices") return null
+  if (!operation || operation.type === "devices" || operation.type === "providers") return null
   const label = { shortcut: t.disableShortcut, capture: t.stop, speak: t.stopPlayback, realtime: t.live.end }[operation.type]
   return (
     <Button className="stop" disabled={operation.stopping} onClick={native.stop}>
