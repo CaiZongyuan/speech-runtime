@@ -1,8 +1,8 @@
 #![cfg(feature = "mili")]
 
-use speech_core::{RequestId, SegmentId};
-use speech_tts::{MiliTts, MiliVoice, SAMPLE_RATE, TtsEngine, TtsError, TtsEvent, TtsRequest};
-use std::{cell::Cell, time::Instant};
+use speech_tts::{MiliTts, MiliVoice, TtsError};
+#[cfg(not(target_family = "wasm"))]
+use speech_tts::{SAMPLE_RATE, TtsEngine, TtsEvent, TtsRequest};
 
 #[test]
 fn voice_ids_are_explicit_and_bytes_are_verified_before_gguf_parsing() {
@@ -23,7 +23,10 @@ fn voice_ids_are_explicit_and_bytes_are_verified_before_gguf_parsing() {
     ));
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn request(text: &str) -> TtsRequest<'_> {
+    use speech_core::{RequestId, SegmentId};
+
     TtsRequest {
         request: RequestId::new(1, 7),
         segment: SegmentId(8),
@@ -33,9 +36,12 @@ fn request(text: &str) -> TtsRequest<'_> {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[test]
 #[ignore = "requires verified Mili-TTS Q8_0 voices and Yomi in SPEECH_MILI_MODELS"]
 fn verified_voices_stream_with_alignment_cancellation_and_reuse() {
+    use std::{cell::Cell, time::Instant};
+
     let root = std::path::PathBuf::from(std::env::var_os("SPEECH_MILI_MODELS").unwrap());
     let req = request("你好，欢迎使用本地语音合成。今天的天气很好，我们去公园散步吧。");
     let mut lengths = Vec::new();
@@ -121,6 +127,7 @@ fn verified_voices_stream_with_alignment_cancellation_and_reuse() {
     assert_eq!(lengths.len(), 3);
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[test]
 #[ignore = "requires SPEECH_MILI_MODELS"]
 fn host_bytes_can_be_released_before_rules_only_inference() {
