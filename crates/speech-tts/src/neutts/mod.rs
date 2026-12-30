@@ -143,6 +143,10 @@ impl NeuTts {
 }
 
 impl TtsEngine for NeuTts {
+    fn normalise(&mut self, text: &str, language: &str) -> Result<String, TtsError> {
+        NeuTts::normalise(self, text, language)
+    }
+
     fn synthesize(
         &mut self,
         request: TtsRequest<'_>,

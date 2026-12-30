@@ -1,10 +1,12 @@
 use super::{Result, Terms, print_json};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use serde_json::json;
-use speech_runtime::tts::{
-    NeuTts, NeuTtsConfig, SAMPLE_RATE, Segmenter, TtsError, TtsEvent, TtsRequest,
-};
+#[cfg(feature = "mili")]
+use speech_runtime::tts::{MiliTts, MiliVoice};
+#[cfg(feature = "neutts")]
+use speech_runtime::tts::{NeuTts, NeuTtsConfig};
+use speech_runtime::tts::{SAMPLE_RATE, Segmenter, TtsEngine, TtsError, TtsEvent, TtsRequest};
 use speech_runtime::{Policy, Scheduler, SessionId, reply::synthesize_segment};
 use std::{
     env,
@@ -14,27 +16,49 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+#[derive(Clone, Copy, ValueEnum)]
+enum Engine {
+    #[cfg(feature = "neutts")]
+    Neutts,
+    #[cfg(feature = "mili")]
+    Mili,
+}
+
 #[derive(Args, Clone)]
 pub struct Voice {
+    /// Synthesis backend. The combined build defaults to NeuTTS.
+    #[arg(long = "tts-engine", visible_alias = "engine", value_enum)]
+    #[cfg_attr(feature = "neutts", arg(default_value = "neutts"))]
+    #[cfg_attr(not(feature = "neutts"), arg(default_value = "mili"))]
+    engine: Engine,
+    /// Directory with the verified Mili voice and Yomi GGUF files.
+    #[cfg(feature = "mili")]
+    #[arg(long)]
+    mili_models: Option<PathBuf>,
     /// Verify the locked Mini 1 Q8 weights, stock Mei voice and frontend before loading.
+    #[cfg(feature = "neutts")]
     #[arg(long)]
     verify_stock: bool,
-    /// Stock or authorized .mtv file. Defaults to TTS_VOICE.
+    /// Mili voice ID (suqing, linxi, luchuan) or NeuTTS .mtv path (defaults to TTS_VOICE).
     #[arg(long)]
     voice: Option<PathBuf>,
     /// Output language, independent of the reference voice language.
     #[arg(long, default_value = "zh")]
     pub lang: String,
-    #[arg(long, default_value_t = 4)]
-    tts_threads: u16,
+    /// NeuTTS worker threads (default 4). Mili uses one worker.
+    #[cfg(feature = "neutts")]
+    #[arg(long)]
+    tts_threads: Option<u16>,
     #[arg(long, default_value_t = 42)]
     pub seed: u64,
 }
 
+#[cfg(feature = "neutts")]
 fn required(name: &str) -> Result<String> {
     env::var(name).map_err(|_| format!("configure {name} for NeuTTS (see docs/TTS.md)").into())
 }
 
+#[cfg(feature = "neutts")]
 fn verify_stock(config: &NeuTtsConfig) -> Result<()> {
     use speech_models::manifest::Manifest;
     let lock = Manifest::parse(
@@ -70,8 +94,42 @@ fn verify_stock(config: &NeuTtsConfig) -> Result<()> {
 }
 
 impl Voice {
+    pub fn open(&self) -> Result<Box<dyn TtsEngine>> {
+        match self.engine {
+            #[cfg(feature = "neutts")]
+            Engine::Neutts => {
+                #[cfg(feature = "mili")]
+                if self.mili_models.is_some() {
+                    return Err("--mili-models requires --tts-engine mili".into());
+                }
+                Ok(Box::new(self.open_neutts()?))
+            }
+            #[cfg(feature = "mili")]
+            Engine::Mili => {
+                #[cfg(feature = "neutts")]
+                if self.verify_stock || self.tts_threads.is_some() {
+                    return Err("--verify-stock and --tts-threads apply to NeuTTS only".into());
+                }
+                if !MiliTts::supports_language(&self.lang) {
+                    return Err(TtsError::UnsupportedLanguage.into());
+                }
+                let voice = match &self.voice {
+                    Some(id) => id.to_str().ok_or("expected a Mili voice ID")?.parse()?,
+                    None => MiliVoice::default(),
+                };
+                let dir = self
+                    .mili_models
+                    .clone()
+                    .or_else(|| env::var_os("SPEECH_MILI_MODELS").map(PathBuf::from))
+                    .unwrap_or_else(|| PathBuf::from("models/cache/mili-tts"));
+                Ok(Box::new(MiliTts::open(dir, voice)?))
+            }
+        }
+    }
+
+    #[cfg(feature = "neutts")]
     #[allow(unsafe_code)]
-    pub fn open(&self) -> Result<NeuTts> {
+    fn open_neutts(&self) -> Result<NeuTts> {
         let library = PathBuf::from(required("TTS_LIBRARY")?);
         if !library.is_absolute() {
             return Err("TTS_LIBRARY must be a trusted absolute library path".into());
@@ -83,7 +141,7 @@ impl Voice {
         let config = NeuTtsConfig {
             library,
             voice,
-            threads: self.tts_threads,
+            threads: self.tts_threads.unwrap_or(4),
             backbone: required("TTS_BACKBONE")?.into(),
             decoder: required("TTS_DECODER")?.into(),
             data_dir: required("TTS_DATA")?.into(),
@@ -195,7 +253,7 @@ pub fn run(args: Synthesize) -> Result<()> {
         any(target_os = "windows", target_os = "linux", target_os = "macos")
     )))]
     if args.stream {
-        return Err("--stream requires a desktop build with --features native,neutts".into());
+        return Err("--stream requires the native desktop audio feature".into());
     }
     let start = Instant::now();
     let mut engine = args.voice.open()?;

@@ -197,6 +197,18 @@ sys.exit({code})
                     self.fail("entered invalid stream")
                 self.assertIsNotNone(self.process.returncode)
 
+    def test_mili_uses_voice_ids_without_neutts_paths(self):
+        self.child(jsonl(PCM, FINAL))
+        os.environ.pop("TTS_LIBRARY")
+        with self.cli.synthesize(
+            "測試", self.output, engine="mili", voice="linxi", models=self.root, language="zh-Hant"
+        ) as events:
+            self.assertEqual(list(events), [PCM, FINAL])
+        self.assertIn("--tts-engine=mili", self.argv)
+        self.assertIn("--voice=linxi", self.argv)
+        self.assertIn(f"--mili-models={self.root}", self.argv)
+        self.assertFalse(any(a.startswith("--tts-threads") for a in self.argv))
+
     def test_early_exit_and_cancellation_reap_and_discard_staging(self):
         self.child(jsonl(PCM), wait=True)
         for action in ("cancel", "leave", "interrupt"):

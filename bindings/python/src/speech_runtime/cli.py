@@ -6,7 +6,7 @@ from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import cast
+from typing import Literal, cast
 
 from ._inputs import PathLike, directory, file, integer
 from ._process import EventStream, ProtocolError, Row, rows, stream
@@ -199,9 +199,11 @@ class SpeechRuntime:
         text: str,
         output: PathLike,
         *,
+        engine: Literal["neutts", "mili"] = "neutts",
+        models: PathLike | None = None,
         voice: PathLike | None = None,
         language: str = "zh",
-        threads: int = 4,
+        threads: int | None = None,
         seed: int = 42,
         dictionary: PathLike | None = None,
         project: str | None = None,
@@ -216,13 +218,28 @@ class SpeechRuntime:
             "tts",
             f"--text={text}",
             f"--lang={_text('language', language)}",
-            f"--tts-threads={integer('threads', threads, 2**16 - 1)}",
             f"--seed={integer('seed', seed, 2**64 - 1)}",
             *_terms(dictionary, project),
         ]
+        env = os.environ.copy()
+        if engine == "mili":
+            if language not in ("zh", "zh-Hans", "zh-Hant"):
+                raise ValueError("Mili-TTS supports Mandarin Chinese")
+            if threads is not None or normalise:
+                raise ValueError("threads and normalise apply to NeuTTS only")
+            selected = "suqing" if voice is None else os.fspath(voice)
+            if selected not in ("suqing", "linxi", "luchuan"):
+                raise ValueError("expected a Mili voice ID: suqing, linxi or luchuan")
+            args.extend(["--tts-engine=mili", f"--voice={selected}"])
+            if models is not None:
+                args.append(f"--mili-models={directory(models)}")
+            return stream(_synthesis(self._executable, args, env, target))
+        if engine != "neutts" or models is not None:
+            raise ValueError("expected neutts or mili, models applies only to mili")
+        count = 4 if threads is None else threads
+        args.append(f"--tts-threads={integer('threads', count, 2**16 - 1)}")
         if normalise:
             args.append("--normalise")
-        env = os.environ.copy()
         if voice is not None:
             env["TTS_VOICE"] = os.fspath(voice)
         for name in (

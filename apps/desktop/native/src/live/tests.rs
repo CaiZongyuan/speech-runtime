@@ -14,6 +14,24 @@ pub(super) fn request(host: &mut Host, action: Value) -> Value {
 }
 
 #[test]
+fn draft_playback_rejects_mismatched_mili_parameters_before_opening_devices() {
+    let mut host = Host::default();
+    let mut action = json!({"type":"speak", "language":"en", "tts_engine":"mili", "mili_voice":"linxi",
+        "text":"test", "terms":{"dictionary":""}});
+    assert_eq!(request(&mut host, action.clone())["error"], "language");
+    action["language"] = json!("zh");
+    action["tts_engine"] = json!("neutts");
+    assert_eq!(
+        request(&mut host, action.clone())["error"],
+        "invalid_request"
+    );
+    action["tts_engine"] = json!("mili");
+    action["device"] = json!(42);
+    assert_eq!(request(&mut host, action)["error"], "device");
+    assert!(host.active.is_none());
+}
+
+#[test]
 fn isolated_cleanup_and_validation_never_echo_configuration_errors() {
     let mut host = Host::default();
     let dictionary =
