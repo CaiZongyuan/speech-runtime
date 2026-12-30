@@ -3,7 +3,7 @@ use crate::{
     SpeechError,
     audio::{AudioError, PcmPlayer, RenderReference},
     reply::{ReplyConfig, synthesize_segment},
-    responder::{Responder, ResponseError},
+    responder::{Responder, ResponseError, ResponseProgress},
     tts::{Segmenter, TtsEngine, TtsError, TtsEvent, TtsRequest},
 };
 use std::{
@@ -123,23 +123,43 @@ pub(super) fn stream(
             }
             control.lock().unwrap().log(job.milestone(Stage::Request));
             let mut first = true;
-            let result = responder.stream(ticket, &job.text, &mut |delta| {
-                if delta.is_empty() {
-                    return Ok(());
+            let mut progress = |signal| {
+                if ticket.is_cancelled() {
+                    return;
                 }
-                {
-                    let mut state = control.lock().unwrap();
-                    if ticket.is_cancelled() || state.token(ticket.id(), delta).is_err() {
-                        return Err(ResponseError::Cancelled);
+                let event = match signal {
+                    ResponseProgress::Headers => job.milestone(Stage::ResponseHeaders),
+                    ResponseProgress::FirstEvent => job.milestone(Stage::FirstEvent),
+                    ResponseProgress::FirstReasoning => job.milestone(Stage::FirstReasoning),
+                    ResponseProgress::ReasoningTokens(count) => LiveEvent::ReasoningTokens {
+                        request: ticket.id(),
+                        count,
+                    },
+                };
+                control.lock().unwrap().log(event);
+            };
+            let result = responder.stream_observed(
+                ticket,
+                &job.text,
+                &mut |delta| {
+                    if delta.is_empty() {
+                        return Ok(());
                     }
-                    if first {
-                        state.log(job.milestone(Stage::FirstText));
-                        first = false;
+                    {
+                        let mut state = control.lock().unwrap();
+                        if ticket.is_cancelled() || state.token(ticket.id(), delta).is_err() {
+                            return Err(ResponseError::Cancelled);
+                        }
+                        if first && !delta.trim().is_empty() {
+                            state.log(job.milestone(Stage::FirstText));
+                            first = false;
+                        }
                     }
-                }
-                send.send(delta.to_owned())
-                    .map_err(|_| ResponseError::Cancelled)
-            });
+                    send.send(delta.to_owned())
+                        .map_err(|_| ResponseError::Cancelled)
+                },
+                &mut progress,
+            );
             if ticket.is_cancelled() {
                 return Ok(());
             }

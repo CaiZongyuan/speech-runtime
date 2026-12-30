@@ -23,6 +23,15 @@ impl std::error::Error for ResponseError {}
 
 type Emit<'a> = dyn FnMut(&str) -> Result<(), ResponseError> + 'a;
 
+/// Non-text stream evidence. Reasoning payloads never enter the speech sink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseProgress {
+    Headers,
+    FirstEvent,
+    FirstReasoning,
+    ReasoningTokens(u64),
+}
+
 pub trait Responder {
     fn stream(
         &mut self,
@@ -30,6 +39,16 @@ pub trait Responder {
         input: &str,
         emit: &mut Emit<'_>,
     ) -> Result<(), ResponseError>;
+
+    fn stream_observed(
+        &mut self,
+        ticket: &Ticket,
+        input: &str,
+        emit: &mut Emit<'_>,
+        _progress: &mut dyn FnMut(ResponseProgress),
+    ) -> Result<(), ResponseError> {
+        self.stream(ticket, input, emit)
+    }
 }
 
 /// Repeat only this turn's committed text. The voice and pronunciation rules

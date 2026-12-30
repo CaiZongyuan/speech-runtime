@@ -79,6 +79,9 @@ impl Talk {
 
 fn trace_row(event: LiveEvent<'_>, show_text: bool) -> Option<Value> {
     Some(match event {
+        LiveEvent::ReasoningTokens { request, count } => json!({
+            "type":"reasoning_tokens", "request":request, "count":count,
+        }),
         LiveEvent::Stage {
             request,
             stage,

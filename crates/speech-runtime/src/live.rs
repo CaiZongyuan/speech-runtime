@@ -88,6 +88,9 @@ pub enum Stage {
     Worker,
     OutputReady,
     Request,
+    ResponseHeaders,
+    FirstEvent,
+    FirstReasoning,
     FirstText,
     ResponseEnd,
     SynthesisEnd,
@@ -99,6 +102,10 @@ pub enum Stage {
 /// carries the current utterance, including provisional revisions. Only Respond
 /// commits it to a responder. Reply deltas are generated text, not render proof.
 pub enum LiveEvent<'a> {
+    ReasoningTokens {
+        request: RequestId,
+        count: u64,
+    },
     Stage {
         request: RequestId,
         stage: Stage,

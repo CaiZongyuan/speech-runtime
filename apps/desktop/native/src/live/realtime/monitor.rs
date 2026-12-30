@@ -23,6 +23,7 @@ pub(super) struct ReplyContext {
     origin: Option<String>,
     protocol: Option<&'static str>,
     instructions: Option<&'static str>,
+    requested_effort: Option<&'static str>,
     language: String,
     speech_language: String,
     pub hotwords: Vec<String>,
@@ -43,7 +44,8 @@ impl ReplyContext {
 
     pub fn set_http(&mut self, client: &HttpResponder) {
         self.origin = Some(client.origin());
-        self.instructions = client.protocol().instructions();
+        self.instructions = client.instructions();
+        self.requested_effort = client.requested_effort();
         self.protocol = Some(match client.protocol() {
             HttpProtocol::ChatCompletions => "Chat Completions",
             HttpProtocol::Responses => "OpenAI Responses",
@@ -86,6 +88,7 @@ struct Turn {
     failed_segment: Option<u64>,
     fault: Option<&'static str>,
     status_code: Option<i32>,
+    reasoning_tokens: Option<u64>,
 }
 
 fn append(target: &mut String, part: &str) {
@@ -180,6 +183,7 @@ impl Monitor {
                     failed_segment: None,
                     fault: None,
                     status_code: None,
+                    reasoning_tokens: None,
                 });
             }
             Action::Interrupt => self.stop(),
@@ -209,6 +213,7 @@ impl Monitor {
         }
         let request = match event {
             LiveEvent::Stage { request, .. }
+            | LiveEvent::ReasoningTokens { request, .. }
             | LiveEvent::Segment { request, .. }
             | LiveEvent::FirstPcm { request, .. }
             | LiveEvent::Delta { request, .. }
@@ -232,6 +237,7 @@ impl Monitor {
                     turn.elapsed_ms = ms;
                 }
             }
+            LiveEvent::ReasoningTokens { count, .. } => turn.reasoning_tokens = Some(*count),
             LiveEvent::Delta { text, .. } => append(&mut turn.reply, text),
             LiveEvent::Segment {
                 segment,
