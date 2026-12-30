@@ -1,6 +1,6 @@
 # Model ownership and offline verification
 
-M0 exercises the public Rust API with an external fake adapter and a 44-byte synthetic ASCII fixture. The fixture's sample rate and language are schema examples. The [TinyASR profile](ASR.md) and [NeuTTS profile](TTS.md) document engine-specific checks and installation. Review exact redistribution terms before packaging. [Core SDK contract](CORE.md#engines-models-and-sessions)
+M0 exercises the public Rust API with an external fake adapter and a 44-byte synthetic ASCII fixture. The fixture's sample rate and language are schema examples. The [TinyASR](ASR.md), [NeuTTS](TTS.md) and [Mili-TTS](MILI.md) profiles document engine-specific checks and installation. Review exact redistribution terms before packaging. [Core SDK contract](CORE.md#engines-models-and-sessions)
 
 ## Registry
 

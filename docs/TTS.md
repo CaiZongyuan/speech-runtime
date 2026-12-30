@@ -2,7 +2,7 @@
 
 [Issue #6](https://github.com/CaiZongyuan/speech-runtime/issues/6) · [SDK lifecycle](CORE.md#request-lifecycle) · [Listening cases](../benchmarks/tts/listening-v1.tsv)
 
-`speech-tts` supplies a portable text segmenter and a synchronous `TtsEngine` interface. Its optional `neutts` feature loads a native library on a worker. The caller supplies the clock, a cancellation predicate, admission policy, bounded output storage and render receipts. The crate opens no audio devices.
+`speech-tts` supplies a portable text segmenter and a synchronous `TtsEngine` interface. The `neutts` feature loads a native library on a worker. The optional [`mili` feature](MILI.md) runs Mandarin synthesis in Rust with three local voices. The caller supplies the clock, a cancellation predicate, admission policy, bounded output storage and render receipts. The crate opens no audio devices.
 
 ## Reproduce the headless checks
 
@@ -15,7 +15,7 @@ cargo clippy --locked -p speech-tts --all-targets --all-features -- -D warnings
 cargo build --locked -p speech-tts --target wasm32-unknown-unknown
 ```
 
-The default checks use an [external Rust engine](../crates/speech-tts/tests/external_engine.rs), a virtual clock and every two-part token split in the [segmentation fixtures](../crates/speech-tts/tests/segment.rs). With `neutts` on desktop, the [ABI test](../crates/speech-tts/tests/native.rs) builds a temporary [C mock](../crates/speech-tts/tests/mock.c) using Visual Studio C tools on MSVC or `cc` on Linux and macOS. It checks telemetry, ownership on failed opens, callback lifetime, errors, panic containment, late data, truncation and cleanup. The WASM build contains the portable interfaces only.
+The default checks use an [external Rust engine](../crates/speech-tts/tests/external_engine.rs), a virtual clock and every two-part token split in the [segmentation fixtures](../crates/speech-tts/tests/segment.rs). With `neutts` on desktop, the [ABI test](../crates/speech-tts/tests/native.rs) builds a temporary [C mock](../crates/speech-tts/tests/mock.c) using Visual Studio C tools on MSVC or `cc` on Linux and macOS. It checks telemetry, ownership on failed opens, callback lifetime, errors, panic containment, late data, truncation and cleanup. The default WASM build includes the portable interfaces. Enable `mili` to compile the Rust engine for WASM with host-supplied model bytes.
 
 ## Drive a generation
 

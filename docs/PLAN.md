@@ -51,7 +51,7 @@ speech-runtime/
   docs/
 ```
 
-See the [workspace](../Cargo.toml) and [quick start](../README.md#run-the-m0-checks) for implemented entry points. TinyASR and NeuTTS adapters live inside the corresponding speech crates. The engines directory describes future alternatives.
+See the [workspace](../Cargo.toml) and [quick start](../README.md#run-the-m0-checks) for implemented entry points. TinyASR, NeuTTS and Mili-TTS adapters live inside the corresponding speech crates. The engines directory describes future alternatives.
 
 ### Ownership and interfaces
 
@@ -114,7 +114,7 @@ Expose ASR, TTS and duplex sessions independently. The CLI and the NSH desktop h
 | Capability | First implementation | Alternative or comparison |
 | --- | --- | --- |
 | Recognition | TinyASR with its required Silero VAD asset | sherpa-onnx bilingual ASR |
-| Synthesis | NeuTTS Mini 1, upstream T0 | sherpa-onnx TTS |
+| Synthesis | NeuTTS Mini 1, upstream T0 and optional [Mili-TTS](MILI.md) for Mandarin | sherpa-onnx TTS |
 | Device I/O and echo control | CPAL and WebRTC APM | Platform audio and verified system AEC |
 | Fast interruption detection | Lightweight local VAD on echo-cancelled audio | Silero VAD evaluated on this path separately |
 | Turn decisions | Fixed B0 rules with EOU and silence fallback | Euphon VAD-R and DuplexTurn |
@@ -216,6 +216,7 @@ Tracking issue: [#6](https://github.com/CaiZongyuan/speech-runtime/issues/6)
 ## Tasks
 - [x] Native optional Mini 1 C ABI adapter with RAII handles, on-worker serialization, disabled telemetry and bounded callback lifetimes. The tested library reports ABI 2.0.1. Rebuilding the exact source pin remains a separate provenance check. [TTS](TTS.md)
 - [x] Exercise file output, cancellation, initial model open and warm first PCM through 14 prompts. [CPU timing](TTS.md#local-cpu-timing-2026-12-29)
+- [x] Integrate Mili-TTS Q8_0 and Yomi with three voices, host-supplied model bytes, source-aligned timings, bounded PCM and voice selection in the CLI, Python and desktop. [Windows verification](VALIDATION.md#mili-tts)
 - [ ] Measure real playback through `speech tts --text ... --lang zh --voice ... --stream`, queue pressure, first audible sound and hardware tail after cutoff.
 - [x] Streaming token→clause/segment buffer: sentence/phrase boundaries, abbreviations, decimals, code spans, max length/time budget, incremental text assembly and no repeated tokens. Synthesis chunks carry generation and segment IDs.
 - [x] On cancellation, invalidate the generation immediately, reject stale chunks and request cooperative stop. Emit `Cancelled` once the final output owner confirms the cutoff. Offer a separate `wait_released()` for engine resources. Derive delivered history from render receipts and report estimated hardware latency. [ADR 0005](adr/0005-cancellation-and-engine-release.md)
