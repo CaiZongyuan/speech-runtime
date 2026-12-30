@@ -3,13 +3,16 @@ use crate::{
     turn::{Action, BLOCK_MS, Evidence, Thresholds},
 };
 
+#[cfg(test)]
+mod tests;
+
 // Recognition spans the entire recording. A late freeze of the previous
 // sentence must not become text evidence for the next interruption.
 #[derive(Default)]
 pub(super) struct Utterance {
     start_ms: Option<u64>,
     last_voice_ms: u64,
-    overlap: bool,
+    started_during_reply: bool,
     text: String,
     stable: usize,
     eou: bool,
@@ -19,7 +22,7 @@ impl Utterance {
     pub fn voice(&mut self, at_ms: u64, replying: bool) {
         if self.start_ms.is_none() {
             self.start_ms = Some(at_ms);
-            self.overlap = replying;
+            self.started_during_reply = replying;
         }
         self.last_voice_ms = at_ms + BLOCK_MS;
         self.eou = false;
@@ -72,7 +75,8 @@ impl Utterance {
             return (Evidence::Withdrawn, false, text);
         }
         let word = text.trim_matches(|c: char| !c.is_alphanumeric());
-        let backchannel = self.overlap
+        // Acknowledgements can arrive after the reply they overlapped has drained.
+        let backchannel = self.started_during_reply
             && word.len() <= 12
             && matches!(
                 word.to_ascii_lowercase().as_str(),
@@ -96,10 +100,23 @@ impl Utterance {
         (evidence, self.eou, text)
     }
 
+    pub fn policy_observation(&self, at_ms: u64) -> (Evidence, bool, &str) {
+        let (evidence, eou, text) = self.observation();
+        // The policy latches EOU even if a provisional word is later withdrawn.
+        // Keep it local until it can actually decide, leaving the rest of the
+        // silence window open for a correction or a continuation.
+        let ready =
+            evidence == Evidence::Words && self.quiet_for(at_ms, Thresholds::default().endpoint_ms);
+        (evidence, eou && ready, text)
+    }
+
+    fn quiet_for(&self, at_ms: u64, duration_ms: u32) -> bool {
+        at_ms + BLOCK_MS >= self.last_voice_ms + u64::from(duration_ms)
+    }
+
     pub fn advance(&mut self, action: Action, at_ms: u64, replying: bool) {
-        self.overlap &= replying;
         let thresholds = Thresholds::default();
-        let limit = if self.overlap {
+        let limit = if self.started_during_reply && replying {
             thresholds.resume_ms
         } else {
             thresholds.silence_ms
@@ -108,7 +125,7 @@ impl Utterance {
         if matches!(
             action,
             Action::Respond { .. } | Action::Resume | Action::Backchannel
-        ) || at_ms + BLOCK_MS >= self.last_voice_ms + u64::from(limit)
+        ) || self.quiet_for(at_ms, limit)
         {
             *self = Self::default();
         }
