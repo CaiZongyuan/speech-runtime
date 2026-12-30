@@ -4,6 +4,11 @@
 
 mod segment;
 
+#[cfg(feature = "mili")]
+mod mili;
+#[cfg(feature = "mili")]
+pub use mili::{MiliTts, MiliVoice};
+
 #[cfg(all(feature = "neutts", not(target_family = "wasm")))]
 #[allow(unsafe_code)]
 mod neutts;
@@ -56,12 +61,34 @@ pub enum TtsEvent {
 /// worker and owns its event. A bounded sink must guard the request ID again
 /// at final submission to handle cancellation racing with the callback.
 pub trait TtsEngine {
+    /// Optional frontend inspection. An engine may expose only acoustic inference.
+    fn normalise(&mut self, _text: &str, _language: &str) -> Result<String, TtsError> {
+        Err(TtsError::InvalidInput(
+            "the selected engine does not expose normalized text",
+        ))
+    }
+
     fn synthesize(
         &mut self,
         request: TtsRequest<'_>,
         cancelled: &dyn Fn() -> bool,
         emit: &mut dyn FnMut(TtsEvent) -> Result<(), TtsError>,
     ) -> Result<(), TtsError>;
+}
+
+impl<T: TtsEngine + ?Sized> TtsEngine for Box<T> {
+    fn normalise(&mut self, text: &str, language: &str) -> Result<String, TtsError> {
+        (**self).normalise(text, language)
+    }
+
+    fn synthesize(
+        &mut self,
+        request: TtsRequest<'_>,
+        cancelled: &dyn Fn() -> bool,
+        emit: &mut dyn FnMut(TtsEvent) -> Result<(), TtsError>,
+    ) -> Result<(), TtsError> {
+        (**self).synthesize(request, cancelled, emit)
+    }
 }
 
 /// Diagnostics deliberately exclude input text, native error strings, paths,
@@ -79,6 +106,10 @@ pub enum TtsError {
     AbiMismatch,
     VoiceMismatch,
     UnsupportedLanguage,
+    #[cfg(feature = "mili")]
+    MiliModel(&'static str),
+    #[cfg(feature = "mili")]
+    MiliInference,
     Native {
         operation: &'static str,
         status: i32,
@@ -102,6 +133,10 @@ impl fmt::Display for TtsError {
             Self::AbiMismatch => "incompatible NeuTTS version or missing ABI symbol",
             Self::VoiceMismatch => "voice transcript does not match the voice file",
             Self::UnsupportedLanguage => "unsupported TTS language",
+            #[cfg(feature = "mili")]
+            Self::MiliModel(reason) => return write!(f, "Mili-TTS model error ({reason})"),
+            #[cfg(feature = "mili")]
+            Self::MiliInference => "Mili-TTS synthesis failed",
             Self::Native { operation, status } => {
                 let reason = match status {
                     1 => "invalid argument or text too long",

@@ -1,10 +1,10 @@
-use super::{Error, HttpResponder, LiveEvent, Mode, Options, fault};
+use super::{Error, HttpResponder, LiveEvent, Mode, Options, fault, synthesis::Engine};
 use serde::Serialize;
 use speech_runtime::{
     RequestId,
     live::Stage,
     responder::{Exchange, HttpProtocol},
-    tts::TtsError,
+    tts::{MiliVoice, TtsError},
     turn::{Action, BLOCK_MS, Endpoint, Observation, Thresholds},
 };
 use std::{
@@ -26,6 +26,8 @@ pub(super) struct ReplyContext {
     requested_effort: Option<&'static str>,
     language: String,
     speech_language: String,
+    tts_engine: Engine,
+    mili_voice: Option<MiliVoice>,
     pub hotwords: Vec<String>,
 }
 
@@ -38,6 +40,9 @@ impl ReplyContext {
             provider: matches!(options.responder, Mode::Provider).then(|| options.provider.clone()),
             language: options.language.clone(),
             speech_language: options.speech_language.clone(),
+            tts_engine: options.tts_engine,
+            mili_voice: matches!(options.tts_engine, Engine::Mili)
+                .then(|| options.mili_voice.unwrap_or_default()),
             ..Self::default()
         }
     }

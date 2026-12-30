@@ -69,6 +69,9 @@ pub(super) enum Action {
         clean: bool,
     },
     Speak {
+        #[serde(default)]
+        tts_engine: synthesis::Engine,
+        mili_voice: Option<speech_runtime::tts::MiliVoice>,
         language: String,
         device: Option<u32>,
         text: String,
@@ -232,20 +235,20 @@ impl Host {
                 })
             }
             Action::Speak {
+                tts_engine,
+                mili_voice,
                 language,
                 device,
                 text,
                 terms,
             } => {
-                if !matches!(language.as_str(), "en" | "zh") {
-                    return Err("language");
-                }
+                let voice = tts_engine.select(&language, mili_voice)?;
                 if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES || text.contains('\0') {
                     return Err("text");
                 }
                 let device = self.device(device, false)?;
                 self.start(id, move |control| {
-                    synthesis::run(control, id, language, device, text, terms)
+                    synthesis::run(control, id, voice, language, device, text, terms)
                 })
             }
             Action::Clean { text, terms } => {

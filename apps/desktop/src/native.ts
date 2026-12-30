@@ -8,11 +8,13 @@ import { parseTrace, requestId, sendRequest, type Observation } from "./trace"
 const fault = z.enum([
   "asr_model", "tts_model", "device", "dictionary", "text", "language", "busy", "overrun",
   "trace_limit", "pressure", "asr", "tts", "worker", "stale", "bridge", "shortcut",
-  "responder", "realtime", "provider",
+  "responder", "realtime", "provider", "mili_model", "mili",
   "tts_input", "tts_truncated", "tts_output", "tts_empty", "tts_memory",
 ])
 type Fault = z.infer<typeof fault>
 export const shortcutKeys = ["F6", "F7", "F8", "F9"] as const
+const ttsEngine = z.enum(["neutts", "mili"])
+export const miliVoices = ["suqing", "linxi", "luchuan"] as const
 const shortcutStatus = z.enum(["ready", "preparing", "listening", "finishing", "inserted", "cancelled", "protected"])
 const device = z.object({ name: z.string().max(1024), input: z.boolean(), output: z.boolean() })
 const peaks = z.array(z.number().min(0).max(1)).max(96)
@@ -44,6 +46,7 @@ const monitor = z.object({
     model: z.string().nullable(), provider: z.string().nullable(), origin: z.string().nullable(),
     protocol: z.string().nullable(), instructions: z.string().nullable(),
     requested_effort: z.string().nullish(),
+    tts_engine: ttsEngine.optional(), mili_voice: z.string().nullish(),
     language: z.string(), speech_language: z.string(), hotwords: z.array(z.string()).max(32),
   }),
   asr_load_ms: milliseconds.nullable(), tts_load_ms: milliseconds.nullable(),
@@ -92,7 +95,9 @@ type Options = {
   key: typeof shortcutKeys[number]
   input: number | null
   output: number | null
-  language: "zh" | "en"
+  ttsEngine: z.infer<typeof ttsEngine>
+  neuttsLanguage: "zh" | "en"
+  miliVoice: typeof miliVoices[number]
   clean: boolean
   dictionary: string
   project: string
@@ -122,7 +127,8 @@ function cancel(job: number) {
 export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
   const shortcutAvailable = !!document.querySelector('meta[name="speech-push-to-talk"][content="1"]')
   const [options, setOptions] = useState<Options>({
-    input: null, output: null, language: "zh", clean: true, dictionary: "", project: "", key: "F8",
+    input: null, output: null, clean: true, dictionary: "", project: "", key: "F8",
+    ttsEngine: "neutts", neuttsLanguage: "zh", miliVoice: "suqing",
     responder: "echo", reply: "", endpoint: "", model: "",
     voiceMode: true, rememberTurns: false,
   })
@@ -198,15 +204,17 @@ export function useNative(dispatch: Dispatch<Action>, recognition: Locale) {
     let listening = false
     let peakId = 0
     try {
+      const mili = options.ttsEngine === "mili" && { tts_engine: options.ttsEngine, mili_voice: options.miliVoice }
+      const speechLanguage = mili ? "zh" : options.neuttsLanguage
       let action: object = { type }
       if (type === "shortcut" || type === "capture") {
         const mode = type === "shortcut" ? { key: options.key } : { clean: options.clean }
         action = { type, language: recognition, device: options.input, terms: terms(), ...mode }
       } else if (type === "speak") {
-        action = { type, language: options.language, device: options.output, text, terms: terms() }
+        action = { type, language: speechLanguage, device: options.output, text, terms: terms(), ...mili }
       } else if (type === "realtime") {
         action = {
-          type, language: recognition, speech_language: options.language,
+          type, language: recognition, speech_language: speechLanguage, ...mili,
           device: options.input, output_device: options.output, terms: terms(),
           responder: options.responder,
           reply: options.responder === "fixed" ? options.reply.trim() : "",

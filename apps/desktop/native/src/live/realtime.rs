@@ -36,6 +36,9 @@ enum Mode {
 pub(crate) struct Options {
     language: String,
     speech_language: String,
+    #[serde(default)]
+    tts_engine: synthesis::Engine,
+    mili_voice: Option<speech_runtime::tts::MiliVoice>,
     device: Option<u32>,
     output_device: Option<u32>,
     terms: Terms,
@@ -123,11 +126,12 @@ impl Options {
 
     pub(super) fn start(self, host: &mut Host, id: u32) -> Result<Value> {
         let language: Language = self.language.parse().map_err(|_| "language")?;
-        if self.language != language.as_str()
-            || !matches!(self.speech_language.as_str(), "zh" | "en")
-        {
+        if self.language != language.as_str() {
             return Err("language");
         }
+        let voice = self
+            .tts_engine
+            .select(&self.speech_language, self.mili_voice)?;
         let device = host.device(self.device, true)?;
         let output = host.device(self.output_device, false)?;
         let Selected { client, context } = self.responder(&host.providers)?;
@@ -179,7 +183,9 @@ impl Options {
                 },
                 || {
                     setup_time(control, false, || {
-                        synthesis::open(&speech_language).map_err(|e| Error::TtsSetup(e.into()))
+                        voice
+                            .open(&speech_language)
+                            .map_err(|e| Error::TtsSetup(e.into()))
                     })
                 },
                 client,
@@ -233,6 +239,7 @@ fn fault(error: &Error) -> &'static str {
     match error {
         Error::AsrSetup(_) => "asr_model",
         Error::TtsSetup(reason) if reason == "language" => "language",
+        Error::TtsSetup(reason) if reason == "mili_model" => "mili_model",
         Error::TtsSetup(_) => "tts_model",
         Error::Asr(_) => "asr",
         Error::Tts(error) => synthesis::fault(*error),

@@ -26,7 +26,7 @@ For static linkage on the tested Windows MSVC host, run the same helper with `-S
 
 ## Install the public assets explicitly
 
-From the repository root run `cargo run --locked -p speech-cli --features fetch -- models fetch --manifest models/tinyasr.toml`. Only this compiled-in public lock is accepted. Each gzip response is decompressed under a size limit, verified in a temporary file and published without overwriting existing files. Retrying verifies assets already present. Use `speech models verify --manifest models/tinyasr.toml` for a completely offline check.
+From the repository root run `cargo run --locked -p speech-cli --features fetch -- models fetch --manifest models/tinyasr.toml`. Fetch accepts the compiled-in TinyASR and [Mili-TTS](MILI.md) public locks. Each TinyASR gzip response is decompressed under a size limit, verified in a temporary file and published without overwriting existing files. Retrying verifies assets already present. Use `speech models verify --manifest models/tinyasr.toml` for a completely offline check.
 
 The [lock file](../models/tinyasr.toml) records gzip source URLs and the unpacked sizes and SHA-256 digests. Install `zh.tzf` for either Chinese script or `en-ru-uk.tzf` for English, plus `silero_vad.onnx` and `tinypar.tpar`. This profile enables paragraph replacements. The adapter verifies the exact in-memory bytes of all three files against the embedded lock before passing them to TinyASR. Downloads require an explicit host action. TinyASR describes GPL-3.0-or-later with an app-store exception and identifies Silero VAD as MIT. Distribution review remains open. [Upstream terms](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/README.md#license)
 

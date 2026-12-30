@@ -10,6 +10,42 @@ use speech_runtime::{
 use std::sync::mpsc::sync_channel;
 
 #[test]
+fn mili_is_explicit_mandarin_only_and_the_monitor_reports_the_actual_voice() {
+    let mut settings = options();
+    settings["tts_engine"] = json!("mili");
+    for voice in [None, Some("suqing"), Some("linxi"), Some("luchuan")] {
+        settings["mili_voice"] = json!(voice);
+        let crate::live::Action::Realtime(config) =
+            serde_json::from_value(settings.clone()).unwrap()
+        else {
+            panic!()
+        };
+        let selected = config
+            .tts_engine
+            .select(&config.speech_language, config.mili_voice)
+            .unwrap();
+        let synthesis::Voice::Mili(actual) = selected else {
+            panic!("unexpected engine")
+        };
+        assert_eq!(actual.as_str(), voice.unwrap_or("suqing"));
+        let context = json!(ReplyContext::new(&config));
+        assert_eq!(context["tts_engine"], "mili");
+        assert_eq!(context["mili_voice"], actual.as_str());
+    }
+    let mut host = Host::default();
+    settings["speech_language"] = json!("en");
+    assert_eq!(request(&mut host, settings.clone())["error"], "language");
+    settings["mili_voice"] = json!("../custom.gguf");
+    assert_eq!(request(&mut host, settings)["error"], "invalid_request");
+    assert!(host.active.is_none());
+    assert_eq!(fault(&Error::TtsSetup("mili_model".into())), "mili_model");
+    assert_eq!(
+        fault(&Error::Tts(speech_runtime::tts::TtsError::MiliInference)),
+        "mili"
+    );
+}
+
+#[test]
 fn timing_keeps_the_committed_prompt_and_tts_failure_without_credentials() {
     use speech_runtime::{
         SegmentId,

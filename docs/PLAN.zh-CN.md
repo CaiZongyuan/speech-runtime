@@ -78,7 +78,7 @@ speech-runtime/
   docs/
 ```
 
-实际入口见[工作区](../Cargo.toml)和[运行说明](../README.zh-CN.md#运行-m0-检查)。TinyASR 和 NeuTTS 适配器位于对应语音 crate 内。engines 目录表示规划中的候选适配器。
+实际入口见[工作区](../Cargo.toml)和[运行说明](../README.zh-CN.md#运行-m0-检查)。TinyASR、NeuTTS 和 Mili-TTS 适配器位于对应语音 crate 内。engines 目录表示规划中的候选适配器。
 
 ### 2.2 责任与状态
 
@@ -129,7 +129,7 @@ ASR、TTS 与 Duplex 会话均可独立使用。CLI 和 NSH 桌面宿主各自�
 | 能力 | 首版实现 | 备选或对照 |
 | --- | --- | --- |
 | 语音识别 | TinyASR 及其必需的 Silero VAD 模型 | sherpa-onnx 双语 ASR |
-| 语音合成 | NeuTTS Mini 1 上游原版 T0 | sherpa-onnx TTS |
+| 语音合成 | NeuTTS Mini 1 上游原版 T0，普通话可选 [Mili-TTS](MILI.md) | sherpa-onnx TTS |
 | 设备采播与回声消除 | CPAL 和 WebRTC APM | 平台音频与经验证的系统 AEC |
 | 快速打断检测 | 在回声消除后的信号上运行轻量本地 VAD | 单独评估 Silero VAD 在此通道的表现 |
 | 话轮判断 | B0 固定规则，结合 EOU 和静音回退 | Euphon VAD-R 和 DuplexTurn |
@@ -187,6 +187,7 @@ TinyASR 加载识别模型时一并加载 VAD，模型清单需要锁定两项�
 
 - [x] 可选 Mini 1 C ABI 适配器，RAII 管理句柄，同一工作线程串行调用，关闭遥测并限定回调生命周期。已测试的库报告 ABI 2.0.1，源码构建溯源待验证。[合成说明](TTS.md)
 - [x] 验证文件输出、回调取消、首次加载及 14 条提示在模型预热后的首个 PCM 耗时。[CPU 计时](TTS.md#local-cpu-timing-2026-12-29)
+- [x] 接入 Mili-TTS Q8_0 三种音色和 Yomi 多音字模型，支持宿主提供模型字节、原文时间对齐和有界 PCM 分块。CLI、Python 和桌面端均可选音色。[Windows 验证](VALIDATION.md#mili-tts)
 - [ ] 用 `speech tts --text ... --lang zh --voice ... --stream` 实测播放、队列背压、首次可听声音和拦截后的硬件尾音。
 - [x] 取消时立即使代次失效，拒绝迟到音频块并请求引擎协作停止。最终输出队列的管理方确认送播拦截后发出一次 `Cancelled`。通过 `wait_released()` 单独等待引擎资源释放。按送播回执更新交付历史，并报告硬件延迟估计。[ADR 0005](adr/0005-cancellation-and-engine-release.md)
 - [x] 上游每次调用接收完整文本且最长约 30s，所以自研 text segmenter：识别句界/短语、缩写、小数、代码、长度与等待时间；LLM Token stream 先入缓冲再产生文本片段。输出流式不等于无界输入流式。

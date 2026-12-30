@@ -26,7 +26,7 @@ cargo test --locked --lib
 cargo test --locked --features speech --lib
 ```
 
-For Windows x64, install MSVC C++ build tools, the Windows SDK and the WebView2 Runtime. Build the UI before enabling `shell`. It enables the desktop `speech` feature, which selects `speech-runtime/native`, `tinyasr` and `neutts`. Runtime-loaded libraries and weights are optional for all build and headless checks. From `apps/desktop/native` run the following commands. The last command opens the desktop window.
+For Windows x64, install MSVC C++ build tools, the Windows SDK and the WebView2 Runtime. Build the UI before enabling `shell`. It enables the desktop `speech` feature with live audio, TinyASR, NeuTTS, Mili-TTS and the HTTP responder. Model assets are optional for the default headless checks. From `apps/desktop/native` run the following commands. The last command opens the desktop window.
 
 ```powershell
 cargo fmt --all --check
@@ -45,11 +45,12 @@ The Windows bundle includes [component and font notices](../apps/desktop/THIRD_P
 Configure the environment of the executable before launch. Use absolute paths and trusted local builds. The host reads installed assets on demand. Starting the window, reviewing a trace and requesting cleanup require no model installation.
 
 - **Speech to text** uses the [TinyASR setup](ASR.md#build-the-pinned-native-engine). Set `SPEECH_TINYASR_MODELS` to the directory containing the selected language pack, Silero VAD and TinyPar. For dynamic loading set `SPEECH_TINYASR_LIBRARY` to the trusted ABI 10 library. The SDK verifies model bytes using the embedded lock. The host uses one inference thread and the default beam of four.
-- **Text to speech** uses the [NeuTTS setup and variable table](TTS.md#native-installation-and-private-smoke-test). Configure `TTS_LIBRARY`, `TTS_BACKBONE`, `TTS_DECODER`, `TTS_DATA`, `TTS_VOICE`, `TTS_TRANSCRIPT` and `TTS_VOICE_LANGUAGE` privately. Supply a trusted NeuTTS 2.0.1 build with synchronous, same-thread callbacks and an authorized voice with matching metadata. The adapter disables telemetry. The host uses four synthesis threads and seed 42.
+- **NeuTTS Mini 1** is the default. Configure `TTS_LIBRARY`, `TTS_BACKBONE`, `TTS_DECODER`, `TTS_DATA`, `TTS_VOICE`, `TTS_TRANSCRIPT` and `TTS_VOICE_LANGUAGE` privately. Supply a trusted NeuTTS 2.0.1 build with synchronous, same-thread callbacks and an authorized voice with matching metadata. The adapter disables telemetry. The host uses four synthesis threads and seed 42. [Variable table](TTS.md#native-installation-and-private-smoke-test)
+- **Mili-TTS** uses the [public Mandarin assets](MILI.md#install-and-run) in `models/cache/mili-tts`. When launching from a different directory, set `SPEECH_MILI_MODELS` to the absolute cache directory. Select **Mili-TTS** under **Speech engine** in Realtime or Dictation and choose Su Qing, Lin Xi or Lu Chuan. The two pages share the selection for this session. Switching back restores the previous NeuTTS language. The monitor shows the engine and voice used for the reply.
 
 ## Realtime
 
-Configure both engines above. The desktop host and `speech talk` share the [live Rust worker](LIVE.md). Opening the page leaves audio idle. The Web preview shows the layout with microphone controls disabled.
+Configure TinyASR and the selected synthesis engine. The desktop host and `speech talk` share the [live Rust worker](LIVE.md). Opening the page leaves audio idle. The Web preview shows the layout with microphone controls disabled.
 
 1. Choose the recognition and speech languages. Choose **Refresh audio devices** to enumerate explicit routes, or use the system defaults. Select a response mode.
 2. Select **Start conversation**. Both models open before capture. Speak a sentence, pause, then try interrupting a reply. The meters show microphone and output levels. **Transcript** shows the current hypothesis, completed turns, generated replies and interruptions. The orb follows the more active audio channel.

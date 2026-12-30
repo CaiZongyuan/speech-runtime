@@ -1,5 +1,6 @@
 export const languages = { en: "English", "zh-Hans": "简体中文", "zh-Hant": "繁體中文" }
 export type Locale = keyof typeof languages
+export const speechEngines = { neutts: "NeuTTS Mini 1", mili: "Mili-TTS" }
 
 const en = {
   monitor: {
@@ -84,6 +85,10 @@ const en = {
   stopPlayback: "Stop playback",
   speaking: "Playing draft",
   submittedFrames: "Frames sent to output (24 kHz)",
+  speechEngine: "Speech engine",
+  miliVoice: "Mili voice",
+  miliVoices: { suqing: "Su Qing", linxi: "Lin Xi", luchuan: "Lu Chuan" },
+  chineseOnly: "Chinese only",
   speechLanguage: "Speech language",
   chinese: "Chinese",
   draftMode: "Draft mode",
@@ -103,6 +108,8 @@ const en = {
     shortcut: "Shortcut or overlay unavailable. Check for shortcut conflicts and try again.",
     asr_model: "Check the local TinyASR library and models for this language.",
     tts_model: "Check the local NeuTTS library, models and voice settings.",
+    mili_model: "Install or verify the local Mili-TTS model files.",
+    mili: "Mili-TTS could not synthesize speech. Try again.",
     device: "Audio device unavailable. Check permissions and refresh the device list.",
     dictionary: "Check the dictionary JSON, project and limit of 32 recognition hints.",
     text: "Use nonempty text up to 64 KiB, including dictionary expansions.",
@@ -273,6 +280,10 @@ export const labels: Record<Locale, Labels> = {
     stopPlayback: "停止播放",
     speaking: "正在朗读草稿",
     submittedFrames: "已送播帧数（24 kHz）",
+    speechEngine: "合成引擎",
+    miliVoice: "Mili 音色",
+    miliVoices: { suqing: "苏晴", linxi: "林溪", luchuan: "陆川" },
+    chineseOnly: "仅支持中文",
     speechLanguage: "合成语言",
     chinese: "中文",
     draftMode: "草稿模式",
@@ -292,6 +303,8 @@ export const labels: Record<Locale, Labels> = {
       shortcut: "快捷键或悬浮窗不可用。请检查快捷键冲突后重试。",
       asr_model: "请检查本地 TinyASR 动态库和所选语言的模型。",
       tts_model: "请检查本地 NeuTTS 动态库、模型和音色设置。",
+      mili_model: "请安装或校验本地 Mili-TTS 模型文件。",
+      mili: "Mili-TTS 语音合成失败，请重试。",
       device: "音频设备不可用。请检查权限并刷新设备列表。",
       dictionary: "请检查词典 JSON 和项目名称，识别热词最多 32 个。",
       text: "请输入非空文本，词典替换后也须在 64 KiB 以内。",
@@ -459,6 +472,10 @@ export const labels: Record<Locale, Labels> = {
     stopPlayback: "停止播放",
     speaking: "正在朗讀草稿",
     submittedFrames: "已送播影格數（24 kHz）",
+    speechEngine: "合成引擎",
+    miliVoice: "Mili 音色",
+    miliVoices: { suqing: "蘇晴", linxi: "林溪", luchuan: "陸川" },
+    chineseOnly: "僅支援中文",
     speechLanguage: "合成語言",
     chinese: "中文",
     draftMode: "草稿模式",
@@ -478,6 +495,8 @@ export const labels: Record<Locale, Labels> = {
       shortcut: "快速鍵或浮動視窗無法使用。請檢查快速鍵衝突後再試一次。",
       asr_model: "請檢查本機 TinyASR 程式庫和所選語言的模型。",
       tts_model: "請檢查本機 NeuTTS 程式庫、模型和音色設定。",
+      mili_model: "請安裝或驗證本機 Mili-TTS 模型檔案。",
+      mili: "Mili-TTS 語音合成失敗，請再試一次。",
       device: "無法使用音訊裝置。請檢查權限並重新整理裝置清單。",
       dictionary: "請檢查詞典 JSON 和專案名稱，辨識熱詞最多 32 個。",
       text: "請輸入非空白文字，詞典替換後也須在 64 KiB 以內。",

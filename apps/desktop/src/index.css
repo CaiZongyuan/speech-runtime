@@ -262,6 +262,9 @@ footer { gap: 9px; border-top: 1px solid var(--color-border); padding: 14px var(
   color: var(--color-primary);
   box-shadow: 0 1px 3px #101a2e1a, 0 0 0 1px #1e263707;
 }
+:is(.speech-controls, .language-settings) [data-slot="segmented-control-item"][data-checked]:not(:focus-visible) {
+  outline: 1px solid #798296;
+}
 [data-slot="segmented-control"][data-disabled] { opacity: 0.65; }
 .dropzone {
   text-align: center;

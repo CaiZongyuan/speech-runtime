@@ -21,7 +21,7 @@ mod live;
     any(target_os = "windows", target_os = "linux", target_os = "macos")
 ))]
 mod recognition;
-#[cfg(all(feature = "neutts", not(target_family = "wasm")))]
+#[cfg(all(any(feature = "neutts", feature = "mili"), not(target_family = "wasm")))]
 mod synthesis;
 mod trace;
 mod turn_trace;
@@ -119,8 +119,8 @@ enum Command {
     ))]
     #[command(flatten)]
     Desktop(desktop::DeviceCommand),
-    #[cfg(all(feature = "neutts", not(target_family = "wasm")))]
-    /// Synthesize segmented speech from local NeuTTS assets.
+    #[cfg(all(any(feature = "neutts", feature = "mili"), not(target_family = "wasm")))]
+    /// Synthesize segmented speech with a local voice engine.
     Tts(synthesis::Synthesize),
 }
 
@@ -129,7 +129,7 @@ enum Command {
 enum ModelAction {
     List,
     Verify,
-    /// Install verified public TinyASR assets from the pinned manifest.
+    /// Install verified public TinyASR or Mili-TTS assets from a pinned manifest.
     #[cfg(feature = "fetch")]
     Fetch,
 }
@@ -225,7 +225,7 @@ fn run(command: Command) -> Result<()> {
             any(target_os = "windows", target_os = "linux", target_os = "macos")
         ))]
         Command::Desktop(command) => desktop::run(command),
-        #[cfg(all(feature = "neutts", not(target_family = "wasm")))]
+        #[cfg(all(any(feature = "neutts", feature = "mili"), not(target_family = "wasm")))]
         Command::Tts(args) => synthesis::run(args),
     }
 }

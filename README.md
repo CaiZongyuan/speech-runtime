@@ -6,7 +6,7 @@
 
 The **embeddable Rust SDK** provides independent streaming recognition, dictation, synthesis and duplex control. An application can supply timestamped PCM and drive each session on its own workers. Device adapters, model engines and network responders are optional.
 
-> **Development snapshot.** Local TinyASR and NeuTTS inference and a WAV-to-WAV cascade have run on Windows. An Android ARM64 phone ran the C recognizer and Java/JNI lifecycle checks. Live acoustic performance, human listening and the frozen B0 baseline remain open. [Evidence and limitations](docs/VALIDATION.md)
+> **Development snapshot.** Local TinyASR, NeuTTS and Mili-TTS inference and WAV-to-WAV cascades have run on Windows. An Android ARM64 phone ran the C recognizer and Java/JNI lifecycle checks. Live acoustic performance, human listening and the frozen B0 baseline remain open. [Evidence and limitations](docs/VALIDATION.md)
 
 ## Run the M0 checks
 
@@ -24,6 +24,14 @@ The cancellation case checks 16 observations, 480 rendered frames, two stale rej
 Desktop audio is opt-in. Run `cargo run --locked -p speech-cli --features native -- devices` to enumerate devices. The same feature enables `record` and `play`. Linux needs ALSA development headers. [Desktop audio](docs/AUDIO.md)
 
 ## Run streaming speech
+
+For Mandarin speech, [Mili-TTS](docs/MILI.md) provides three local voices with Rust inference. Select `suqing`, `linxi` or `luchuan` in the CLI or the desktop voice selector. These commands install the public Q8_0 assets and write a new WAV.
+
+```sh
+cargo build --release --locked -p speech-cli --features mili,fetch
+target/release/speech models fetch --manifest models/mili-tts.toml
+target/release/speech tts --tts-engine mili --voice suqing --text "你好，欢迎使用本地语音。" --output mili.wav
+```
 
 The default build runs without weights. Start with the deterministic two-turn scenario, then configure the [TinyASR engine](docs/ASR.md) and [NeuTTS installation](docs/TTS.md) for the optional commands. The TinyASR fetch command explicitly installs the two public language packs and auxiliary assets. NeuTTS uses separately authorized local files. Choose a new output path for every synthesis.
 

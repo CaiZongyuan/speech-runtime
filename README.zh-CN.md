@@ -6,7 +6,7 @@
 
 **可嵌入的 Rust SDK** 提供独立的流式识别、听写、语音合成和全双工控制。应用可以传入带时间戳的 PCM，在自己的工作线程上驱动会话。设备适配器、模型引擎和网络回复服务均可按需启用。
 
-> **开发版。** Windows 已跑通本地 TinyASR、NeuTTS 及 WAV 到 WAV 级联。Android ARM64 真机已运行 C 识别接口和 Java/JNI 生命周期测试。现场声学表现、真人听测和 B0 冻结仍待完成。[验证证据与限制](docs/VALIDATION.md)
+> **开发版。** Windows 已跑通本地 TinyASR、NeuTTS、Mili-TTS 及 WAV 到 WAV 级联。Android ARM64 真机已运行 C 识别接口和 Java/JNI 生命周期测试。现场声学表现、真人听测和 B0 冻结仍待完成。[验证证据与限制](docs/VALIDATION.md)
 
 ## 运行 M0 检查
 
@@ -24,6 +24,14 @@ cargo run --locked -p speech-cli -- models verify
 桌面音频按需启用。运行 `cargo run --locked -p speech-cli --features native -- devices` 枚举设备。同一特性提供 `record` 和 `play`。Linux 需要 ALSA 开发头文件。[桌面音频](docs/AUDIO.md)
 
 ## 运行流式语音
+
+[Mili-TTS](docs/MILI.md) 通过纯 Rust 在本地合成普通话，提供苏晴（`suqing`）、林溪（`linxi`）和陆川（`luchuan`）三种音色。桌面端在「实时对话」或「听写」中选择「合成引擎 → Mili-TTS」。以下命令下载公开的 Q8_0 模型并生成 WAV。
+
+```sh
+cargo build --release --locked -p speech-cli --features mili,fetch
+target/release/speech models fetch --manifest models/mili-tts.toml
+target/release/speech tts --tts-engine mili --voice suqing --text "你好，欢迎使用本地语音。" --output mili.wav
+```
 
 默认构建无需权重。先运行确定性双话轮用例，再按[识别引擎](docs/ASR.md)和[合成引擎](docs/TTS.md)说明配置可选能力。TinyASR 下载命令由用户主动执行，安装两套公开语言模型和辅助资产。NeuTTS 使用单独授权的本地文件。每次合成选用新输出路径。
 

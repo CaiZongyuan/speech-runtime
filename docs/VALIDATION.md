@@ -53,6 +53,22 @@ target/debug/speech asr --file target/mandarin.wav --language zh-Hant
 target/debug/speech cascade --file target/mandarin.wav --language zh-Hans --lang zh --verify-stock --reply "好的，已经收到。" --output target/reply.wav
 ```
 
+## Mili-TTS
+
+The [Mili setup](MILI.md) was exercised on Windows 11 x64, Core i7-12700H, Rust 1.98.0, huacnlee/cargo 0.103.0-6, optimized CLI, seed 42, one synthesis worker. A fresh fetch and a cache-only retry verified the four Q8_0 files against [the pinned lock](../models/mili-tts.toml). Each row used a fresh CLI process for the same text, `你好，欢迎使用本地语音合成。今天的天气很好，我们去公园散步吧。` OS file caches could already be warm. First PCM starts after model loading and includes the first phrase's synthesis. These are single-run development observations.
+
+| Voice | Load (ms) | First PCM (ms) | Generated frames | PCM chunks | Generated spans |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Su Qing | 124.83 | 35.36 | 147,712 | 64 | 31 |
+| Lin Xi | 128.09 | 39.99 | 153,088 | 65 | 31 |
+| Lu Chuan | 127.93 | 26.77 | 131,584 | 56 | 31 |
+
+All three mono 24 kHz WAVs had contiguous PCM ranges, bounded timings and spans that reproduced the prompt. The original Lu Chuan sample hit PCM16 full scale once. Applying gain to the over-range sentence brought its peak to 32,440. TinyASR read back the entire Su Qing prompt and the offline cascade generated 60,160 Lin Xi reply frames. The Python binding generated speech with all three voices. [Rust tests](../crates/speech-tts/tests/mili.rs) also exercised cancellation, backpressure, voice reuse and rule-only inference after releasing the source bytes.
+
+The Mili-only CLI produced 30,208 frames for `今天去銀行。` with `--voice linxi --lang zh-Hant`. In separate optimized Lin Xi runs, repeated punctuation and an emoji-only line between sentences both completed. Longer inputs showed the cost of sentence inference. With `你好` repeated 100 times without punctuation, the first PCM took 433.77 ms after load. A stress case of 60 consecutive Latin `W` characters took 2,247.83 ms to first PCM. The 2,400-sample output chunk limit bounds delivery size, while the first chunk waits for the whole first sentence or split to finish.
+
+The Windows release showed the engine and three voice controls. Rust release builds with `mili` passed for Android ARM64, iOS device and simulator ARM64, and wasm32. Physical speaker timing, perceptual ratings and inference on those targets remain open.
+
 ## Android
 
 The OnePlus PHK110 running Android 16 executed local test binaries built for ARM64 with NDK 27.1.12297006, API 26. The C PCM checks, 16-step scheduler conformance and Java lifecycle test under ART with JNI checks passed. The [ASR C caller](ASR-FFI.md) exercised cancel, release, new-session creation, partial and stable words and finalization. Inputs were generated offline with Windows System.Speech, 16 kHz mono signed 16-bit PCM. No phone microphone was opened.
@@ -77,7 +93,7 @@ On the same emulator, [Java streaming recognition](ANDROID.md) ran under ART wit
 | AEC and barge-in | Sonora 0.3.0 synthetic echo loop, bounded queue, pause/resume, delayed cutoff and stale-event tests | Live tuning and false-cutoff measurements across speakers and headsets |
 | iOS | ARM64 device and simulator archives, C consumer links, XCFramework and [model-free Swift tests on an x86-64 iPhone 16 simulator, iOS 18.5](https://github.com/CaiZongyuan/speech-runtime/actions/runs/52552060327/job/162596695826) | Recognition with verified assets, app permissions, session changes and physical iPhone validation |
 | Web / Node | Rust WASM, real TinyASR WASM in Node and simulated browser Worker and AudioWorklet APIs | Browser microphone tests across Chromium, Safari and Firefox, browser-local synthesis feasibility |
-| Desktop | Windows x64 NSH release launched in WebView2. The Rust workspace passed 175 all-feature tests with local engines. The host passed 33 native tests including local discovery, plus 21 UI tests. | Calibrated echo and interruption timing, device changes, extended stability and system input tests |
+| Desktop | Windows x64 NSH release launched in WebView2. The Rust workspace passed 180 all-feature tests with local engines. The host passed 35 native tests including local discovery, plus 23 UI tests. The Python binding passed 17 tests. | Calibrated echo and interruption timing, device changes, extended stability and system input tests |
 | Model configuration | The [native catalog](DESKTOP.md#model-settings) loaded user-level Claude Code, Codex and Pi settings. Local fixture servers verified streaming Chat Completions, Responses and Messages, including cancellation and redaction. | Authenticated live replies from individual upstream providers |
 
 For a release, review the exact engine, model, data and voice terms for each distribution. Project code uses MIT. TinyASR uses GPL-3.0-or-later with an app-store permission, NeuTTS Mini 1 uses the NeuTTS Open License 1.1 and its stock voice sources carry their own conditions. This repository stores lock metadata and uses separate local installations. [ASR terms](ASR.md) · [TTS terms](TTS.md) · [Evaluation and baseline review](EVALUATION.md#b0-review)

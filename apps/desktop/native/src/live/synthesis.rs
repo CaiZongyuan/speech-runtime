@@ -1,10 +1,62 @@
 use super::{Control, Output, Result, Terms};
+use serde::{Deserialize, Serialize};
 use speech_runtime::{
     RequestId,
     audio::{AudioError, PcmPlayer},
-    tts::{NeuTts, NeuTtsConfig, Segment, Segmenter, TtsEngine, TtsError, TtsEvent, TtsRequest},
+    tts::{
+        MiliTts, MiliVoice, NeuTts, NeuTtsConfig, Segment, Segmenter, TtsEngine, TtsError,
+        TtsEvent, TtsRequest,
+    },
 };
 use std::{env, path::PathBuf};
+
+#[derive(Default, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Engine {
+    #[default]
+    Neutts,
+    Mili,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Voice {
+    Neutts,
+    Mili(MiliVoice),
+}
+
+impl Engine {
+    pub(super) fn select(self, language: &str, voice: Option<MiliVoice>) -> Result<Voice> {
+        match (self, language, voice) {
+            (Self::Neutts, "zh" | "en", None) => Ok(Voice::Neutts),
+            (Self::Neutts, _, Some(_)) => Err("invalid_request"),
+            (Self::Mili, "zh", voice) => Ok(Voice::Mili(voice.unwrap_or_default())),
+            _ => Err("language"),
+        }
+    }
+}
+
+impl Voice {
+    pub(super) fn open(self, language: &str) -> Result<Box<dyn TtsEngine>> {
+        match self {
+            Self::Neutts => Ok(Box::new(open_neutts(language)?)),
+            Self::Mili(voice) => Ok(Box::new(MiliTts::open(mili_dir()?, voice).map_err(fault)?)),
+        }
+    }
+}
+
+fn mili_dir() -> Result<PathBuf> {
+    if let Some(dir) = env::var_os("SPEECH_MILI_MODELS") {
+        let dir = PathBuf::from(dir);
+        return dir.is_absolute().then_some(dir).ok_or("mili_model");
+    }
+    let cwd = env::current_dir().map_err(|_| "mili_model")?;
+    let root = if cwd.ends_with("apps/desktop/native") {
+        cwd.join("../../..")
+    } else {
+        cwd
+    };
+    Ok(root.join("models/cache/mili-tts"))
+}
 
 fn path(name: &str) -> Result<PathBuf> {
     env::var_os(name)
@@ -14,7 +66,7 @@ fn path(name: &str) -> Result<PathBuf> {
 }
 
 #[allow(unsafe_code)]
-pub(super) fn open(language: &str) -> Result<NeuTts> {
+fn open_neutts(language: &str) -> Result<NeuTts> {
     let config = NeuTtsConfig {
         library: path("TTS_LIBRARY")?,
         backbone: path("TTS_BACKBONE")?,
@@ -40,6 +92,7 @@ pub(super) fn open(language: &str) -> Result<NeuTts> {
 pub(super) fn run(
     control: &Control,
     id: u32,
+    voice: Voice,
     language: String,
     device: Option<String>,
     text: String,
@@ -58,7 +111,7 @@ pub(super) fn run(
     if control.stopping() || control.disconnected() {
         return Ok(Output::Stopped);
     }
-    let mut engine = open(&language)?;
+    let mut engine = voice.open(&language)?;
     if control.stopping() || control.disconnected() {
         return Ok(Output::Stopped);
     }
@@ -86,6 +139,8 @@ pub(super) fn run(
 
 pub(super) fn fault(error: TtsError) -> &'static str {
     match error {
+        TtsError::MiliModel(_) => "mili_model",
+        TtsError::MiliInference => "mili",
         TtsError::Truncated | TtsError::InputTooLarge => "tts_truncated",
         TtsError::Native { status: 1, .. } | TtsError::InvalidInput(_) => "tts_input",
         TtsError::Native { status: 2..=4, .. }

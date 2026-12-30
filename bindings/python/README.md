@@ -7,7 +7,7 @@ Experimental [#2](https://github.com/CaiZongyuan/speech-runtime/issues/2) bindin
 Activate the [local Cargo toolchain](../../docs/PLAN.md#local-development) at the repository root. With the locked crates cached, run these PowerShell commands. The default CLI suffices for conformance and evaluation. The features below add file recognition and synthesis.
 
 ```powershell
-cargo build --frozen -p speech-cli --features tinyasr,neutts
+cargo build --frozen -p speech-cli --features tinyasr,neutts,mili
 $env:PYTHONPATH = (Resolve-Path bindings/python/src).Path
 $env:SPEECH_TEST_CLI = (Resolve-Path target/debug/speech.exe).Path
 python -m unittest discover -s bindings/python/tests -v
@@ -41,6 +41,16 @@ with TemporaryDirectory() as temporary:
 `sdk.conformance()` also runs without saving a trace. The [synthetic fixture](../../benchmarks/README.md) exercises 16 steps, two stale rejections and one duplicate receipt. `bench` runs the Rust evaluator on recorded `asr`, `tts` or `duplex` observations. Supply a new directory for each run. `compare` accepts run directories or their `metrics.json` files and verifies compatibility.
 
 ## Stream local files
+
+For [Mili-TTS](../../docs/MILI.md), fetch the public models once and use `suqing`, `linxi` or `luchuan` as the voice ID. The adapter accepts an optional local directory via `models=` or `SPEECH_MILI_MODELS`. It uses one synthesis worker. The `threads` and `normalise` options apply to NeuTTS.
+
+```python
+with sdk.synthesize("今天去銀行。", "linxi.wav", engine="mili", voice="linxi",
+                    language="zh-Hant", models="models/cache/mili-tts") as events:
+    for event in events:
+        if event["type"] == "final":
+            print(event["frames"], event["first_pcm_ms"])
+```
 
 Use `sdk` above with authorized local assets. For dynamic [TinyASR](../../docs/ASR.md), set `SPEECH_TINYASR_LIBRARY` to the trusted library. For [NeuTTS](../../docs/TTS.md#native-installation-and-private-smoke-test), configure `TTS_LIBRARY`, `TTS_BACKBONE`, `TTS_DECODER`, `TTS_DATA`, `TTS_VOICE`, `TTS_TRANSCRIPT` and `TTS_VOICE_LANGUAGE` as for the CLI. The optional `voice=` argument overrides the voice path for one call. Match its transcript and language to that voice.
 

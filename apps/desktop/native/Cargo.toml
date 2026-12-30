@@ -17,7 +17,7 @@ required-features = ["shell"]
 [features]
 shell = ["speech", "dep:nsh-core", "dep:nsh-platform-windows"]
 push-to-talk = ["shell", "dep:windows"]
-speech = ["speech-runtime/live", "speech-runtime/tinyasr", "speech-runtime/neutts", "speech-runtime/http-responder", "dep:toml", "dep:url"]
+speech = ["speech-runtime/live", "speech-runtime/tinyasr", "speech-runtime/neutts", "speech-runtime/mili", "speech-runtime/http-responder", "dep:toml", "dep:url"]
 
 [dependencies]
 speech-runtime = { path = "../../../crates/speech-runtime", features = ["serde"] }

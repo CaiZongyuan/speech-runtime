@@ -1,0 +1,46 @@
+schema_version = 1
+
+# Public Q8_0 voice and pronunciation models. Sizes and SHA-256 cover raw GGUF files.
+[[models]]
+id = "mili-tts-zh"
+synthetic = false
+engine_revision = "bda66e16983d871b4c7719f634ad3a4f7cfffc18"
+languages = ["zh-Hans", "zh-Hant"]
+sample_rate_hz = 24000
+quantization = "q8_0"
+
+[[models.assets]]
+role = "suqing"
+path = "cache/mili-tts/mili-tts-zh-suqing-q8_0.gguf"
+source_uri = "https://huggingface.co/kevinzhow/mili-tts/resolve/30c8a1c4edf73c162a73a7a78aefc734019a85f3/mili-tts-zh/mili-tts-zh-suqing-q8_0.gguf"
+source_revision = "30c8a1c4edf73c162a73a7a78aefc734019a85f3"
+license = "Apache-2.0"
+size_bytes = 5054688
+sha256 = "37d2f9f1754fe12b677038dc17d2cbfef2ca4c29d0d1af244312efb31af5c8f0"
+
+[[models.assets]]
+role = "linxi"
+path = "cache/mili-tts/mili-tts-zh-linxi-q8_0.gguf"
+source_uri = "https://huggingface.co/kevinzhow/mili-tts/resolve/30c8a1c4edf73c162a73a7a78aefc734019a85f3/mili-tts-zh/mili-tts-zh-linxi-q8_0.gguf"
+source_revision = "30c8a1c4edf73c162a73a7a78aefc734019a85f3"
+license = "Apache-2.0"
+size_bytes = 5054688
+sha256 = "8896fa5bcf90febedffa89674152c9da0a23a58ae4e03b5997af30d185a0c12e"
+
+[[models.assets]]
+role = "luchuan"
+path = "cache/mili-tts/mili-tts-zh-luchuan-q8_0.gguf"
+source_uri = "https://huggingface.co/kevinzhow/mili-tts/resolve/30c8a1c4edf73c162a73a7a78aefc734019a85f3/mili-tts-zh/mili-tts-zh-luchuan-q8_0.gguf"
+source_revision = "30c8a1c4edf73c162a73a7a78aefc734019a85f3"
+license = "Apache-2.0"
+size_bytes = 5054688
+sha256 = "4628d5b23f1f43fc59fee7ba1264cd3b62963849cc3648ccb3e2e3e2db86193e"
+
+[[models.assets]]
+role = "yomi"
+path = "cache/mili-tts/mili-yomi-zh-q8_0.gguf"
+source_uri = "https://huggingface.co/kevinzhow/mili-tts/resolve/30c8a1c4edf73c162a73a7a78aefc734019a85f3/mili-yomi-zh/mili-yomi-zh-q8_0.gguf"
+source_revision = "30c8a1c4edf73c162a73a7a78aefc734019a85f3"
+license = "Apache-2.0"
+size_bytes = 3003648
+sha256 = "3b0047ca00e52fbb7b19c74f8d8ccabff23720aa92dfbd1479df695614a54003"

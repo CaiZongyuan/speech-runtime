@@ -13,10 +13,11 @@ path = "src/main.rs"
 [features]
 native = ["speech-runtime/native"]
 tinyasr = ["native", "speech-runtime/tinyasr"]
-engines = ["tinyasr", "neutts", "apm", "speech-runtime/live"]
+engines = ["tinyasr", "neutts", "mili", "apm", "speech-runtime/live"]
 fetch = ["dep:ureq", "dep:flate2", "dep:tempfile"]
 apm = ["native", "speech-runtime/apm"]
 neutts = ["speech-runtime/neutts", "dep:hound", "dep:tempfile"]
+mili = ["speech-runtime/mili", "dep:hound", "dep:tempfile"]
 http-responder = ["speech-runtime/http-responder"]
 
 [dependencies]
